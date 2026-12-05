@@ -2,6 +2,7 @@ package app.lumen.core.apps
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -19,6 +20,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -71,9 +76,10 @@ class UpNextItem(
  * The provider normally limits a caller to its own rows, but a query from an app holding
  * READ_TV_LISTINGS also returns every other app's searchable rows. An app's row comes from its
  * Watch Next first (what the user is in the middle of), then its preview channels.
- * Results, including "nothing there", are cached for a while so moving along the dock stays quick,
- * and reread when the user comes back from an app, which is when they're likely to have changed.
- * A read that fails never replaces a good result: only what the app actually published does.
+ * Results, including "nothing there", are cached so moving along the dock stays quick. Rather than
+ * checking on a timer, the provider tells this class when an app changes what it publishes, and only
+ * then is anything read again: see [watchNextChanges]. A read that fails never replaces a good result:
+ * only what the app actually published does.
  */
 class TopShelfRepository(context: Context) {
 
@@ -90,6 +96,49 @@ class TopShelfRepository(context: Context) {
     /** Programs the user removed, and where they were in each then. See [removeProgram]. */
     @Volatile
     var removedPrograms: Map<String, String> = emptyMap()
+
+    private val watchNextChanged = MutableStateFlow(0)
+    private val anythingChanged = MutableStateFlow(0)
+
+    /**
+     * Goes up each time the TV provider says an app changed its Watch Next, which is all Continue Watching
+     * shows. Read again when this moves, rather than on a timer or just in case.
+     */
+    val watchNextChanges: StateFlow<Int> = watchNextChanged.asStateFlow()
+
+    /** Goes up each time an app changes anything it publishes, Watch Next or preview channels: what an app's own row shows. */
+    val programChanges: StateFlow<Int> = anythingChanged.asStateFlow()
+
+    /**
+     * Whether [watchNextChanges] and [programChanges] can be relied on alone. True from the first time the
+     * provider is heard from, which shows its word reaches this app. Until then, rows are also read on
+     * coming back from an app, as they always were.
+     */
+    @Volatile
+    var trustsChanges: Boolean = false
+        private set
+
+    /**
+     * Told by the provider whenever an app adds, changes or removes a program, on one of the provider's
+     * threads. It only counts and marks what's cached out of date: reading waits until the home screen
+     * is in front and wants it, so an app busy writing while the user watches something costs nothing.
+     */
+    private inner class Changes(private val watchNext: Boolean) : ContentObserver(null) {
+        override fun onChange(selfChange: Boolean) {
+            trustsChanges = true
+            expireAll()
+            if (watchNext) watchNextChanged.update { it + 1 }
+            anythingChanged.update { it + 1 }
+        }
+    }
+
+    init {
+        // Kept for the life of the process: until the provider has something to say, it costs nothing.
+        runCatching {
+            context.contentResolver.registerContentObserver(WATCH_NEXT_URI, true, Changes(watchNext = true))
+            context.contentResolver.registerContentObserver(PREVIEW_URI, true, Changes(watchNext = false))
+        }.onFailure { Log.w(TAG, "The TV provider won't say when programs change; rows are read on coming back instead", it) }
+    }
 
     /** [source] says what the app published for this, so a reread that finds the same can stop there. */
     private class Entry(val art: ShelfArt?, val staleAt: Long, val complete: Boolean, val source: String?)
@@ -129,7 +178,14 @@ class TopShelfRepository(context: Context) {
                 else -> loaded.art
             }
             val complete = loaded?.complete == true
-            cache[packageName] = Entry(art, SystemClock.elapsedRealtime() + if (complete) CACHE_MS else RETRY_MS, complete, loaded?.source)
+            val now = SystemClock.elapsedRealtime()
+            // Once the provider's word can be relied on, a full row stands until it says something changed.
+            val staleAt = when {
+                !complete -> now + RETRY_MS
+                trustsChanges -> Long.MAX_VALUE
+                else -> now + CACHE_MS
+            }
+            cache[packageName] = Entry(art, staleAt, complete, loaded?.source)
             art
         }
     }
@@ -144,7 +200,7 @@ class TopShelfRepository(context: Context) {
 
     /**
      * Lets go of every app's row, for when another app has the screen and could use the memory. Only the
-     * references go: what's on screen may still be drawing these. They're read again on coming back.
+     * references go: what's on screen may still be drawing these. Each is read again when it's next wanted.
      */
     fun releaseRows() = cache.clear()
 

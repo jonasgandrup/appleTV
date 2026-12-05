@@ -18,7 +18,7 @@ Press **Up** to move into the row. The program in focus shows its title and wher
 
 ## Continue Watching
 
-Press **Down** from the top row for one row with what you're in the middle of across your apps, most recent first, with a progress bar on each tile. Series keep their place too: when a new episode of a show you've caught up on comes out, it joins the row marked **New Episode**, and the next episode of a show you're working through says **Next Episode** under it. Select a tile to pick up where you left off. The row updates when you come back from an app.
+Press **Down** from the top row for one row with what you're in the middle of across your apps, most recent first, with a progress bar on each tile. Series keep their place too: when a new episode of a show you've caught up on comes out, it joins the row marked **New Episode**, and the next episode of a show you're working through says **Next Episode** under it. Select a tile to pick up where you left off. The row updates as soon as an app shares what you've watched: Google TV tells Atrium when an app's list changes, and Atrium reads it then, rather than checking over and over.
 
 ![Continue Watching under the top row, with The Gorge selected](docs/images/continue-watching.jpg)
 

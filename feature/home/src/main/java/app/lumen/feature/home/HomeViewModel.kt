@@ -115,6 +115,15 @@ class HomeViewModel(
     fun shelfArtIncomplete(app: AppInfo): Boolean = topShelf.isIncomplete(app.packageName)
     fun expireShelfArt() = topShelf.expireAll()
 
+    /** Moves when an app changes its Watch Next, as the TV provider tells it: when Continue Watching may have changed. */
+    val watchNextChanges: StateFlow<Int> get() = topShelf.watchNextChanges
+    /** Moves when an app changes anything it publishes: when an app's own row may have changed. */
+    val programChanges: StateFlow<Int> get() = topShelf.programChanges
+    /** Whether those can be relied on alone; see [TopShelfRepository.trustsChanges]. */
+    val trustsProgramChanges: Boolean get() = topShelf.trustsChanges
+    /** Whether programs can be read at all; a read without this found nothing and should be done again. */
+    val canReadPrograms: Boolean get() = topShelf.hasPermission
+
     private val continuing = MutableStateFlow<List<UpNextItem>>(emptyList())
     /** What the user is in the middle of across all their apps, most recently watched first. */
     val continueWatching: StateFlow<List<UpNextItem>> = continuing

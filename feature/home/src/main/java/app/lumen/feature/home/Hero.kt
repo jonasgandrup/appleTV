@@ -62,11 +62,8 @@ import app.lumen.core.settings.Wallpaper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -145,9 +142,9 @@ private const val ROW_SETTLE_MS = 100L
  * gliding along the dock doesn't fetch tiles for every app passed. A row already loaded shows at
  * once. Holds the last row until the next arrives; check its package before using it.
  *
- * What's shown stays until something better replaces it. Coming back from an app rereads it, and
- * again a little later, since apps can take a moment to publish what was just watched. So does a
- * change in [removedPrograms], which can change what's on the stage.
+ * What's shown stays until something better replaces it. It's read again when the TV provider says an
+ * app changed what it publishes (see [readWhenTold]), and on a change in [removedPrograms], which can
+ * change what's on the stage.
  */
 @Composable
 internal fun rememberShelfArt(hero: State<AppInfo?>, enabled: Boolean, removedPrograms: Map<String, String>, viewModel: HomeViewModel): State<ShelfArt?> {
@@ -160,25 +157,29 @@ internal fun rememberShelfArt(hero: State<AppInfo?>, enabled: Boolean, removedPr
                 art.value = app?.let(viewModel::cachedShelfArt)
                 if (app == null) return@collectLatest
                 delay(SHELF_ART_SETTLE_MS)
+                // Taken before reading, so a change that lands during the read is read again.
+                val readAt = viewModel.programChanges.value
                 art.value = viewModel.shelfArt(app)
+                // A picture that wouldn't download is tried again a few times: the provider can't say when the network's back.
                 var retries = SHELF_ART_RETRIES
                 while (retries-- > 0 && viewModel.shelfArtIncomplete(app)) {
                     delay(SHELF_ART_RETRY_MS)
                     lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                     art.value = viewModel.refreshShelfArt(app)
                 }
-                lifecycle.currentStateFlow
-                    .map { it.isAtLeast(Lifecycle.State.RESUMED) }
-                    .distinctUntilChanged()
-                    .drop(1)
-                    .collectLatest { resumed ->
-                        if (!resumed) return@collectLatest
-                        delay(RESUME_SETTLE_MS)
-                        viewModel.expireShelfArt()
-                        art.value = viewModel.refreshShelfArt(app)
-                        delay(SHELF_ART_RECHECK_MS)
-                        art.value = viewModel.refreshShelfArt(app)
-                    }
+                val readable = viewModel.canReadPrograms
+                readWhenTold(
+                    lifecycle,
+                    viewModel.programChanges,
+                    { viewModel.trustsProgramChanges },
+                    SHELF_ART_RECHECK_MS,
+                    readAt = if (readable) readAt else NOTHING_READ,
+                ) {
+                    // Until the provider's word can be relied on, any app's row may be out of date by now.
+                    if (!viewModel.trustsProgramChanges) viewModel.expireShelfArt()
+                    art.value = viewModel.refreshShelfArt(app)
+                    viewModel.canReadPrograms
+                }
             }
     }
     return art
