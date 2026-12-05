@@ -121,4 +121,9 @@ object LumenType {
         fontFamily = Family, fontWeight = FontWeight.Medium,
         fontSize = 12.5.sp, lineHeight = 16.sp,
     )
+    /** A label on a tile's art, like "New Episode": small, and heavier than Caption to hold up over pictures. */
+    val Badge = TextStyle(
+        fontFamily = Family, fontWeight = FontWeight.SemiBold,
+        fontSize = 9.5.sp, lineHeight = 12.sp, letterSpacing = 0.1.sp,
+    )
 }

@@ -97,7 +97,10 @@ internal fun UpNextRow(
     }
 }
 
-/** A program tile with its title under it while focused, and under that where the user is in it. */
+/**
+ * A program tile with its title under it while focused, and under that where the user is in it. A new
+ * episode says so on the tile, as it has no progress to show.
+ */
 @Composable
 private fun UpNextTile(
     item: UpNextItem,
@@ -131,6 +134,7 @@ private fun UpNextTile(
             height = height,
             showLabel = false,
             focusScale = focusScale,
+            badge = item.badge,
             tileModifier = focusModifier
                 .onFocusChanged {
                     focused = it.isFocused

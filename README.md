@@ -18,11 +18,11 @@ Press **Up** to move into the row. The program in focus shows its title and wher
 
 ## Continue Watching
 
-Press **Down** from the top row for one row with what you're in the middle of across your apps, most recent first, with a progress bar on each tile. Select a tile to pick up where you left off. The row updates when you come back from an app.
+Press **Down** from the top row for one row with what you're in the middle of across your apps, most recent first, with a progress bar on each tile. Series keep their place too: when a new episode of a show you've caught up on comes out, it joins the row marked **New Episode**, and the next episode of a show you're working through says **Next Episode** under it. Select a tile to pick up where you left off. The row updates when you come back from an app.
 
 ![Continue Watching under the top row, with The Gorge selected](docs/images/continue-watching.jpg)
 
-Don't want something there? Hold **Select** on it to remove it. It comes back once you watch more of it, and the app's own list isn't changed.
+Don't want something there? Hold **Select** on it to remove it. It comes back once you watch more of it or a new episode comes out, and the app's own list isn't changed.
 
 ![The menu for a program, with Remove from Continue Watching and Open Apple TV](docs/images/program-menu.jpg)
 
@@ -73,7 +73,7 @@ The two **Home** actions need the optional Home Button service. Without it, Home
 ## Good to know
 
 - **Devices:** it's been tested on a Chromecast with Google TV (2020) running Android 14. It only runs on Android TV and Google TV devices, and other models are untested.
-- **Apps' rows:** the programs come from what each app shares with Google TV, so some show more than others. Netflix, for example, shares only what you're watching.
+- **Apps' rows:** the programs come from what each app shares with Google TV, so some show more than others. Netflix, for example, shares only what you're watching. New and next episodes likewise show up only from apps that share them.
 - **Home button:** Google TV can't change its default home screen, so Atrium brings itself to the front instead. You may see a brief flash of Google TV, especially when the TV wakes up.
 - **Glass:** it's a lookalike built for the Chromecast's modest graphics chip, not Apple's real-time Liquid Glass.
 - **Sleep:** Sleep and the Sleep Timer need the Home Button service.

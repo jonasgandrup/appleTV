@@ -10,6 +10,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,6 +105,12 @@ private const val WIGGLE_MS = 130
 
 private const val ROW_FOCUS_MS = 80
 
+/** A tile's badge sits in from its corner by this share of its width, as a program's progress bar does. */
+private const val BADGE_INSET = 0.05f
+/** Dark enough to read on snow, with a faint rim to hold its shape on night scenes. */
+private val BadgeFill = Color(0x9E000000)
+private val BadgeRim = Color(0x24FFFFFF)
+
 /** Quick going down, so even a short click shows; focus's own spring brings it back up. */
 private val PressSpec = tween<Float>(70, easing = FastOutSlowInEasing)
 private val FocusSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 480f)
@@ -123,7 +130,8 @@ fun animatePressableScale(focused: Boolean, pressed: Boolean, focusedScale: Floa
 
 /**
  * A tvOS-style app tile with a glass edge: lifts and grows on focus, is nudged by a press that can't move focus, and
- * reveals its label underneath. [art] is the app's 16:9 tile artwork.
+ * reveals its label underneath. [art] is the app's 16:9 tile artwork. [badge] is said on the art itself, so it's
+ * seen before focus arrives.
  */
 @Composable
 fun AppTile(
@@ -144,6 +152,8 @@ fun AppTile(
     showLabel: Boolean = true,
     /** How much focus grows the tile: large tiles grow less, so they stay clear of their neighbors. */
     focusScale: Float = FOCUS_SCALE,
+    /** A word or two on the art, like "New Episode", in the corner where a program's progress bar starts. */
+    badge: String? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
@@ -258,6 +268,11 @@ fun AppTile(
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High,
             )
+            // Inside the tile's layer, so it grows with focus as if it were part of the art.
+            badge?.let {
+                val inset = width * BADGE_INSET
+                TileBadge(it, Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = inset))
+            }
         }
         if (showLabel) {
             Spacer(Modifier.height(11.dp))
@@ -274,6 +289,20 @@ fun AppTile(
             )
         }
     }
+}
+
+/** A short label on a tile's art, in a dark capsule that stays readable on bright and dark art alike. */
+@Composable
+private fun TileBadge(text: String, modifier: Modifier) {
+    LumenText(
+        text,
+        LumenType.Badge,
+        modifier
+            .background(BadgeFill, CircleShape)
+            .border(0.5.dp, BadgeRim, CircleShape)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        maxLines = 1,
+    )
 }
 
 /**
