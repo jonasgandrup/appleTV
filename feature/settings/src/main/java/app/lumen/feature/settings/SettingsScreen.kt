@@ -442,7 +442,7 @@ private fun AppearancePage(rows: SettingsRows, settings: LauncherSettings, viewM
                 rows,
                 initial,
                 title = "Your Name",
-                hint = "Your initial becomes your picture next to the clock.",
+                hint = "Your initial becomes your picture in Control Center.",
                 value = settings.profileName.ifBlank { "None" },
                 chevron = true,
                 onClick = { editingName = true },

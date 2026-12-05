@@ -330,7 +330,7 @@ fun HomeScreen(
                                 compositingStrategy = CompositingStrategy.ModulateAlpha
                             },
                         ) {
-                            HomeClock(device, state.settings.profileName, profilePicture, onClick = { ui.controlCenterOpen = true })
+                            HomeClock(device, onClick = { ui.controlCenterOpen = true })
                         }
                     }
                 }

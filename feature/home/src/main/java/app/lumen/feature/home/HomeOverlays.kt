@@ -45,11 +45,9 @@ internal fun rememberDeviceSnapshot(context: Context): DeviceSnapshot {
 
 /** The clock in the top-right corner, with tvOS's small status icons before the time. Opens Control Center. */
 @Composable
-internal fun HomeClock(device: DeviceSnapshot, profileName: String, profilePicture: ImageBitmap?, onClick: () -> Unit) {
+internal fun HomeClock(device: DeviceSnapshot, onClick: () -> Unit) {
     Clock(
         onClick = onClick,
-        profileName = profileName,
-        profilePicture = profilePicture,
         status = { color ->
             if (device.network?.hasInternet == false) StatusIcon("No internet", R.drawable.ic_status_no_internet, color)
             if (device.sleepEndsAt != null) StatusIcon("Sleep Timer", R.drawable.ic_cc_timer, color)

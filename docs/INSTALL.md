@@ -98,7 +98,7 @@ Google doesn't share a signed-in account's photo with other apps, so add your ow
 adb push me.jpg /sdcard/Android/data/app.lumen.launcher/files/profile.jpg
 ```
 
-It appears next to the clock the next time Atrium starts.
+It appears in Control Center the next time Atrium starts.
 
 ## Restore the original Google TV launcher
 

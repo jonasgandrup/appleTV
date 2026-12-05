@@ -396,19 +396,17 @@ fun Avatar(name: String, modifier: Modifier = Modifier, picture: ImageBitmap? = 
 private val AvatarColor = Color(0xFF636366)
 
 /**
- * The small glass pill in the corner of the home screen, as on tvOS: the time, and the user's
- * picture once there's anything personal to show. Press Up to reach it; it opens Control Center.
+ * The small glass pill in the corner of the home screen, as on tvOS: just the time, with status icons
+ * before it. The user's picture is in Control Center, where tvOS keeps who's watching. Press Up to
+ * reach it; it opens Control Center.
  */
 @Composable
 fun Clock(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    profileName: String = "",
-    profilePicture: ImageBitmap? = null,
     /** Status icons before the time, as on tvOS, given the color to draw them in. */
     status: @Composable (Color) -> Unit = {},
 ) {
-    val showAvatar = profilePicture != null || profileName.isNotBlank()
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     val scale by animatePressableScale(focused, pressed, 1.12f, "clockScale")
@@ -422,13 +420,12 @@ fun Clock(
                 scaleY = scale
             }
             .liquidGlass(LumenDimens.CapsuleCorner, tint = if (focused) LumenColors.GlassFocused else LumenColors.GlassTintDim)
-            .padding(start = 12.dp, end = if (showAvatar) 5.dp else 12.dp, top = 4.dp, bottom = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         status(content)
         LumenText(rememberClockText().first, LumenType.Body, color = content)
-        if (showAvatar) Avatar(profileName, picture = profilePicture)
     }
 }
 
