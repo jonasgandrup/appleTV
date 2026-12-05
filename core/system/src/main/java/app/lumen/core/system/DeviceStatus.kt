@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.net.Inet4Address
+import kotlin.math.abs
 
 data class NetworkStatus(
     val kind: Kind,
@@ -56,9 +57,26 @@ class NowPlaying internal constructor(
     fun positionMs(): Long {
         val state = state ?: return 0
         if (state.position < 0) return 0
-        val elapsed = if (isPlaying) SystemClock.elapsedRealtime() - state.lastPositionUpdateTime else 0
+        // An app that never said when it reported can't be counted on from then.
+        val elapsed = if (isPlaying && state.lastPositionUpdateTime > 0) SystemClock.elapsedRealtime() - state.lastPositionUpdateTime else 0
         return (state.position + (elapsed * state.playbackSpeed).toLong()).coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
     }
+
+    /**
+     * Whether [other] would look and act the same: the same session, song, cover and state, and much the
+     * same place in the song. Some players report where they are every second; when that's where it was
+     * already worked out to be, nothing on screen needs to change.
+     */
+    internal fun matches(other: NowPlaying): Boolean =
+        controller.sessionToken == other.controller.sessionToken &&
+            title == other.title &&
+            artist == other.artist &&
+            art === other.art &&
+            isPlaying == other.isPlaying &&
+            durationMs == other.durationMs &&
+            state?.state == other.state?.state &&
+            state?.playbackSpeed == other.state?.playbackSpeed &&
+            abs(positionMs() - other.positionMs()) < POSITION_SLACK_MS
 
     /** Opens the app that's playing, on its own player screen when it says where that is. */
     fun open(context: Context) {
@@ -80,6 +98,40 @@ class NowPlaying internal constructor(
     fun playPause() = if (isPlaying) controls.pause() else controls.play()
     fun next() = controls.skipToNext()
     fun previous() = controls.skipToPrevious()
+
+    private companion object {
+        /** Under the timeline's one-second step, so a seek always shows. */
+        const val POSITION_SLACK_MS = 900L
+    }
+}
+
+/**
+ * One app's media session, holding what it last said about itself, so working out what's playing needs no
+ * calls back to the app: those cross into its process, and the metadata brings the album cover with it.
+ */
+private class Session(val controller: MediaController, private val onChange: () -> Unit) : MediaController.Callback() {
+    var state: PlaybackState? = controller.playbackState
+        private set
+    /** Replaced only when the song changes, so its cover stays the same picture until then. */
+    var metadata: MediaMetadata? = controller.metadata
+        private set
+
+    override fun onPlaybackStateChanged(state: PlaybackState?) {
+        this.state = state
+        onChange()
+    }
+
+    override fun onMetadataChanged(metadata: MediaMetadata?) {
+        this.metadata = metadata
+        onChange()
+    }
+
+    /** Gone, so nothing it last said is shown, even before the list of sessions catches up. */
+    override fun onSessionDestroyed() {
+        state = null
+        metadata = null
+        onChange()
+    }
 }
 
 /** Live state of the device, for the status icons by the clock and Control Center. */
@@ -127,33 +179,34 @@ class DeviceStatus(context: Context) {
         awaitClose { audio.unregisterAudioDeviceCallback(callback) }
     }.distinctUntilChanged()
 
-    /** What's playing, preferring what's actually audible. Stays null without notification access. */
+    /**
+     * What's playing, preferring what's actually audible. Stays null without notification access. Told by
+     * each app as it changes, and passed on only when something shown would change.
+     */
     val nowPlaying: Flow<NowPlaying?> = callbackFlow {
         val handler = Handler(Looper.getMainLooper())
-        var controllers = emptyList<MediaController>()
-        val callback = object : MediaController.Callback() {
-            override fun onPlaybackStateChanged(state: PlaybackState?) { trySend(pickNowPlaying(controllers)) }
-            override fun onMetadataChanged(metadata: MediaMetadata?) { trySend(pickNowPlaying(controllers)) }
-            override fun onSessionDestroyed() { trySend(pickNowPlaying(controllers)) }
+        var sessions = emptyList<Session>()
+        fun publish() {
+            trySend(pickNowPlaying(sessions))
         }
         val listener = MediaSessionManager.OnActiveSessionsChangedListener { active ->
-            controllers.forEach { it.unregisterCallback(callback) }
-            controllers = active.orEmpty()
-            controllers.forEach { it.registerCallback(callback, handler) }
-            trySend(pickNowPlaying(controllers))
+            sessions.forEach { it.controller.unregisterCallback(it) }
+            sessions = active.orEmpty().map { controller -> Session(controller) { publish() } }
+            sessions.forEach { it.controller.registerCallback(it, handler) }
+            publish()
         }
-        val sessions = this@DeviceStatus.context.getSystemService(MediaSessionManager::class.java)
+        val manager = this@DeviceStatus.context.getSystemService(MediaSessionManager::class.java)
         val component = ComponentName(this@DeviceStatus.context, MediaAccessService::class.java)
         val allowed = hasMediaAccess(this@DeviceStatus.context) && runCatching {
-            sessions.addOnActiveSessionsChangedListener(listener, component, handler)
-            listener.onActiveSessionsChanged(sessions.getActiveSessions(component))
+            manager.addOnActiveSessionsChangedListener(listener, component, handler)
+            listener.onActiveSessionsChanged(manager.getActiveSessions(component))
         }.isSuccess
         if (!allowed) trySend(null)
         awaitClose {
-            if (allowed) sessions.removeOnActiveSessionsChangedListener(listener)
-            controllers.forEach { it.unregisterCallback(callback) }
+            if (allowed) manager.removeOnActiveSessionsChangedListener(listener)
+            sessions.forEach { it.controller.unregisterCallback(it) }
         }
-    }
+    }.distinctUntilChanged { old, new -> old === new || (old != null && new != null && old.matches(new)) }
 
     /** The volume of what's connected, 0..1, for headphones; the TV's own volume is out of an app's reach. */
     fun headphoneVolume(): Float {
@@ -193,13 +246,16 @@ class DeviceStatus(context: Context) {
         )
     }
 
-    private fun pickNowPlaying(controllers: List<MediaController>): NowPlaying? {
-        val candidates = controllers.filter { controller ->
-            controller.playbackState?.state in SHOWN_STATES &&
-                !controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
+    /** From what each session last said, so it asks none of them anything. */
+    private fun pickNowPlaying(sessions: List<Session>): NowPlaying? {
+        val candidates = sessions.filter { session ->
+            session.state?.state in SHOWN_STATES &&
+                !session.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
         }
-        val controller = candidates.firstOrNull { it.playbackState?.state in AUDIBLE_STATES } ?: candidates.firstOrNull() ?: return null
-        val metadata = checkNotNull(controller.metadata)
+        val session = candidates.firstOrNull { it.state?.state in AUDIBLE_STATES } ?: candidates.firstOrNull() ?: return null
+        val controller = session.controller
+        val metadata = checkNotNull(session.metadata)
+        val state = session.state
         return NowPlaying(
             packageName = controller.packageName,
             title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE),
@@ -208,9 +264,9 @@ class DeviceStatus(context: Context) {
             art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
-            isPlaying = controller.playbackState?.state in AUDIBLE_STATES,
+            isPlaying = state?.state in AUDIBLE_STATES,
             durationMs = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION),
-            state = controller.playbackState,
+            state = state,
             controller = controller,
         )
     }

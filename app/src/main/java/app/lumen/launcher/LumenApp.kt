@@ -73,7 +73,8 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
         if (destination != Destination.Home) destination = Destination.Home
     }
 
-    CompositionLocalProvider(LocalUiSounds provides container.sounds.takeIf { settings.navigationSounds }) {
+    // Only touched with click sounds on, so they're never set up, nor their sounds made, for someone who turned them off.
+    CompositionLocalProvider(LocalUiSounds provides if (settings.navigationSounds) container.sounds else null) {
         AnimatedContent(
             targetState = destination,
             transitionSpec = {

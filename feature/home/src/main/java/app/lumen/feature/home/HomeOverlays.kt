@@ -78,10 +78,12 @@ internal fun HomeOverlays(
     val context = LocalContext.current
 
     if (ui.controlCenterOpen) {
+        // Read once each time Control Center opens, rather than from the system's settings on every recomposition.
+        val sleepReady = remember { HomeOverride.isServiceEnabled(context) }
         ControlCenter(
             profileName = state.settings.profileName,
             profilePicture = profilePicture,
-            sleepReady = HomeOverride.isServiceEnabled(context),
+            sleepReady = sleepReady,
             status = ControlCenterStatus(
                 network = device.network,
                 headphones = device.headphones,
@@ -119,6 +121,8 @@ internal fun HomeOverlays(
     }
 
     ui.optionsFor?.let { (app, bounds) ->
+        // Asked of the package manager once per app, not on every recomposition while the menu is open.
+        val canUninstall = remember(app.packageName) { SystemActions.canUninstall(context, app.packageName) }
         val ownFolder = state.folderOf(app)
         val inTopRow = state.favorites.any { it.packageName == app.packageName }
         AppOptionsDialog(
@@ -150,7 +154,7 @@ internal fun HomeOverlays(
                     viewModel.hide(app)
                     ui.pendingFocus = state.favorites.firstOrNull { it.packageName != app.packageName }?.packageName
                 },
-                onDelete = if (SystemActions.canUninstall(context, app.packageName)) {
+                onDelete = if (canUninstall) {
                     { SystemActions.requestUninstall(context, app.packageName) }
                 } else {
                     null

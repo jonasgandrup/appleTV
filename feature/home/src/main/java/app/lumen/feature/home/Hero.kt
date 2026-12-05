@@ -220,11 +220,14 @@ internal fun Backdrop(
     val fade = remember { Animatable(1f) }
     // True while an opaque bake hides a photo wallpaper completely, so it needn't be drawn.
     var coversWallpaper by remember { mutableStateOf(false) }
+    // Going back to an app shows the stage it had, rather than blurring its picture all over again.
+    val recent = remember { RecentStages() }
     LaunchedEffect(preset, art, glow) {
         val first = current == null
         // Quick presses along the dock restart this effect before anything is baked or faded.
         if (!first) delay(BACKDROP_SETTLE_MS)
-        val (next, nextFrost, nextBackground) = withContext(Dispatchers.Default) {
+        val key = StageKey(preset, art, glow, accent)
+        val (next, nextFrost, nextBackground) = recent[key] ?: withContext(Dispatchers.Default) {
             // A washed-out tile has no color worth blurring; the app's own color lights the stage instead.
             val washedOut = glow == null && art != null && isWashedOut(art)
             val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
@@ -236,7 +239,7 @@ internal fun Backdrop(
             // Starts handing the pictures to the graphics chip now, rather than on the frame that first shows them.
             listOfNotNull(baked, clear, background).forEach(Bitmap::prepareToDraw)
             Triple(baked.asImageBitmap(), clear?.asImageBitmap(), background?.asImageBitmap())
-        }
+        }.also { recent[key] = it }
         val opaque = !next.hasAlpha
         coversWallpaper = coversWallpaper && opaque
         previous = current
@@ -388,4 +391,20 @@ private const val PHOTO_OVERLAY_WIDTH = 240
 private const val PHOTO_OVERLAY_HEIGHT = 135
 /** Short, as the GPU draws two full-screen images for as long as it runs. */
 private const val BACKDROP_FADE_MS = 350
+
+/** What a stage is baked from. Pictures count as the same only if they're the very same picture. */
+private data class StageKey(val preset: GradientPreset?, val art: Bitmap?, val glow: Bitmap?, val accent: Int?)
+
+/**
+ * The last few stages baked, least recently shown first out. Each is a sharp and a frosted copy a few
+ * hundred pixels across; with the small thumbnails they were made from, a full set is about a megabyte.
+ * Nothing recycles them, so one can be shown again at any time.
+ */
+private class RecentStages : LinkedHashMap<StageKey, Triple<ImageBitmap, ImageBitmap?, ImageBitmap?>>(MAX_RECENT_STAGES, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StageKey, Triple<ImageBitmap, ImageBitmap?, ImageBitmap?>>?): Boolean =
+        size > MAX_RECENT_STAGES
+}
+
+/** A top row of six, and a couple more. */
+private const val MAX_RECENT_STAGES = 8
 private const val BACKDROP_SETTLE_MS = 150L
