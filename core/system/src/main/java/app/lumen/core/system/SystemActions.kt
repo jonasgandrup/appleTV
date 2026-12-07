@@ -34,6 +34,14 @@ object SystemActions {
 
     fun openSearch(context: Context) = start(context, Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH))
 
+    /**
+     * Starts the TV's own screen saver, Google TV's Ambient mode, through the shortcut Android keeps
+     * for starting it by hand. A TV without that shortcut opens the screen saver's settings instead.
+     */
+    fun startScreenSaver(context: Context) =
+        start(context, Intent().setClassName(SYSTEM_UI, "$SYSTEM_UI.Somnambulator")) ||
+            start(context, Intent(Settings.ACTION_DREAM_SETTINGS))
+
     fun openNotificationAccess(context: Context) = start(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 
     fun openAccessibilitySettings(context: Context) =
@@ -53,6 +61,8 @@ object SystemActions {
         } ?: return false
         return start(context, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(stock))
     }
+
+    private const val SYSTEM_UI = "com.android.systemui"
 
     private fun start(context: Context, intent: Intent): Boolean = try {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

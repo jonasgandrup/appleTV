@@ -97,7 +97,7 @@ internal fun HomeOverlays(
             actions = ControlCenterActions(
                 // Sleep goes through the Home Button service; without it, this leads to where it's turned on.
                 onSleep = { if (!SystemActions.sleep()) SystemActions.openAccessibilitySettings(context) },
-                onScreensaver = { ui.screensaverRequests.tryEmit(Unit) },
+                onScreensaver = { SystemActions.startScreenSaver(context) },
                 onNetwork = { SystemActions.openNetworkSettings(context) },
                 onSound = { SystemActions.openSoundSettings(context) },
                 onProfile = { SystemActions.openAccounts(context) },

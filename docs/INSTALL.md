@@ -136,7 +136,7 @@ core/designsystem/    Colors, type, spacing, liquid glass, focus-aware component
 core/apps/            App discovery (PackageManager), icon/banner rasterizing, launching
 core/settings/        DataStore-backed preferences, wallpaper model and library
 core/system/          Home-button override (accessibility service), shortcuts into system screens
-feature/home/         Home screen: stage, top row, Continue Watching, app grid, Control Center, screen saver
+feature/home/         Home screen: stage, top row, Continue Watching, app grid, Control Center
 feature/settings/     Settings screen, wallpaper picker, hidden apps
 ```
 

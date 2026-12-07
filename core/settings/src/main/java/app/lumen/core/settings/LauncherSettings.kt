@@ -1,11 +1,5 @@
 package app.lumen.core.settings
 
-/** What the screen saver shows. */
-enum class ScreensaverType(val displayName: String) {
-    Aerials("Aerials"),
-    Photos("Your Photos"),
-}
-
 /** A folder of apps on the home screen, as on tvOS. [apps] are package names, in order. */
 data class AppFolder(val id: String, val name: String, val apps: List<String>)
 
@@ -36,13 +30,6 @@ data class LauncherSettings(
     val homeOverride: Boolean = true,
     /** Soft ticks when moving focus and selecting, like tvOS. */
     val navigationSounds: Boolean = true,
-    /** Minutes idle on the home screen before the screensaver starts; 0 turns it off. */
-    val screensaverMinutes: Int = 5,
-    val screensaverType: ScreensaverType = ScreensaverType.Aerials,
-    /** Keep the time on the screen saver, rather than only when Down is pressed as on tvOS. */
-    val screensaverClock: Boolean = true,
-    /** Let the screen saver start while music or a podcast plays, as tvOS's setting of the same name does. */
-    val screensaverDuringMusic: Boolean = true,
 )
 
 enum class GradientPreset(val displayName: String, val stops: List<Long>, val glow: Long, val accent: Long) {

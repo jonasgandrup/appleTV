@@ -185,171 +185,152 @@ fun HomeScreen(
         drop = ::dropLifted,
     )
 
-    ScreensaverHost(
-        timeoutMinutes = state.settings.screensaverMinutes,
-        type = state.settings.screensaverType,
-        showClock = state.settings.screensaverClock,
-        holdOff = !state.settings.screensaverDuringMusic && device.nowPlaying?.isPlaying == true,
-        overlayOpen = ui.menuOpen || openFolder != null,
-        onStart = ui::closeOverlays,
-        nowPlaying = device.nowPlaying,
-        onTypeChange = { viewModel.setScreensaverType(it) },
-        loadPhotos = viewModel::screensaverPhotos,
-        wake = homePresses,
-        startNow = ui.screensaverRequests,
+    CompositionLocalProvider(
+        LocalGlassBackdrop provides rememberFrostedWallpaper(state.settings.wallpaper),
+        LocalLiveFrost provides ui.liveFrost,
     ) {
-        CompositionLocalProvider(
-            LocalGlassBackdrop provides rememberFrostedWallpaper(state.settings.wallpaper),
-            LocalLiveFrost provides ui.liveFrost,
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    ui.onKey(event, sounds = sounds, drop = ::dropLifted)
+                },
         ) {
-            BoxWithConstraints(
-                Modifier
-                    .fillMaxSize()
-                    .onPreviewKeyEvent { event ->
-                        ui.onKey(
-                            event,
-                            onFirstApp = hero.value?.packageName == state.favorites.firstOrNull()?.packageName,
-                            sounds = sounds,
-                            drop = ::dropLifted,
-                        )
-                    },
-            ) {
-                // The stage above the dock, a fixed size: the rows slide up over it rather than it shrinking, so
-                // nothing has to be laid out again on every frame of the move. Everything that moves with the rows
-                // reads this one animation, so they all move as one.
-                val stageHeight = maxHeight - ShelfAreaHeight - LumenDimens.SafeVertical
-                val below = animateFloatAsState(if (ui.browsingBelow) 1f else 0f, BrowseSpec, label = "below")
+            // The stage above the dock, a fixed size: the rows slide up over it rather than it shrinking, so
+            // nothing has to be laid out again on every frame of the move. Everything that moves with the rows
+            // reads this one animation, so they all move as one.
+            val stageHeight = maxHeight - ShelfAreaHeight - LumenDimens.SafeVertical
+            val below = animateFloatAsState(if (ui.browsingBelow) 1f else 0f, BrowseSpec, label = "below")
 
-                StageBackdrop(
+            StageBackdrop(
+                hero = hero,
+                wallpaper = state.settings.wallpaper,
+                ambient = state.settings.ambientBackdrop,
+                glow = stageGlow,
+                below = ui.browsingBelow,
+                frost = ui.liveFrost,
+            )
+
+            Box(Modifier.fillMaxSize()) {
+                StageTitle(
                     hero = hero,
-                    wallpaper = state.settings.wallpaper,
-                    ambient = state.settings.ambientBackdrop,
-                    glow = stageGlow,
-                    below = ui.browsingBelow,
-                    frost = ui.liveFrost,
+                    shelfArt = shelfArt,
+                    visible = !ui.browsingBelow && !editor.editing,
+                    firstRowTile = ui.recommendationsFirstTile,
+                    onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
+                    onRecommendationFocused = { ui.focusedRecommendation.value = it },
+                    modifier = Modifier.fillMaxWidth().height(stageHeight),
                 )
 
-                Box(Modifier.fillMaxSize()) {
-                    StageTitle(
-                        hero = hero,
-                        shelfArt = shelfArt,
-                        visible = !ui.browsingBelow && !editor.editing,
-                        firstRowTile = ui.recommendationsFirstTile,
-                        onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
-                        onRecommendationFocused = { ui.focusedRecommendation.value = it },
-                        modifier = Modifier.fillMaxWidth().height(stageHeight),
-                    )
-
-                    LazyColumn(
-                        state = ui.listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() },
-                        // Scrolling up to the screen's edge rather than clipping short of it.
-                        contentPadding = PaddingValues(top = LumenDimens.SafeVertical, bottom = 48.dp),
-                    ) {
-                        item(key = SHELF_KEY) {
-                            if (dock.isEmpty()) {
-                                EmptyShelf()
-                            } else {
-                                AppRow(
-                                    apps = dock,
-                                    actions = dockActions,
-                                    lifted = (editor.lifted as? HomeItem.App)?.app,
-                                    firstTileFocus = ui.firstFocus,
-                                    modifier = Modifier
-                                        .onFocusChanged {
-                                            ui.dockHasFocus = it.hasFocus
-                                            if (it.hasFocus) ui.browsingBelow = false
-                                        }
-                                        // Fades as it scrolls under the top edge, rather than leaving a strip of empty glass there.
-                                        // Each piece faded in place, sparing the GPU an offscreen copy of the whole row on every frame of a scroll.
-                                        .graphicsLayer {
-                                            alpha = ui.listState.visibleFraction(SHELF_KEY).let { ((it - 0.45f) / 0.35f).coerceIn(0f, 1f) }
-                                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                                        },
-                                )
-                            }
-                        }
-                        if (continueWatching.isNotEmpty() && !editor.active) {
-                            item(key = CONTINUE_KEY) {
-                                UpNextRow(
-                                    items = continueWatching,
-                                    heading = "Continue Watching",
-                                    firstTile = ui.continueFirstTile,
-                                    onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
-                                    appName = { pkg -> state.allApps.find { it.packageName == pkg }?.label },
-                                    headingAlpha = { below.value },
-                                    modifier = Modifier
-                                        .graphicsLayer { translationY = below.value * ContinueBrowseDrop.toPx() - (1f - below.value) * ContinuePeekLift.toPx() }
-                                        .padding(top = 4.dp, bottom = 4.dp)
-                                        .onFocusChanged {
-                                            ui.continueHasFocus = it.hasFocus
-                                            if (it.hasFocus) ui.browsingBelow = true
-                                        },
-                                )
-                            }
-                        }
-                        item(key = GRID_KEY) {
-                            AppGrid(
-                                tiles = gridTiles,
-                                actions = gridActions,
-                                onOpenSettings = { tile ->
-                                    viewModel.lastFocusKey = SETTINGS_FOCUS_KEY
-                                    onOpenSettings(tile)
-                                },
-                                lifted = editor.lifted,
-                                firstTileFocus = if (dock.isEmpty()) ui.firstFocus else null,
-                                settingsFocus = ui.settingsFocus,
-                                modifier = Modifier.onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
+                LazyColumn(
+                    state = ui.listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() },
+                    // Scrolling up to the screen's edge rather than clipping short of it.
+                    contentPadding = PaddingValues(top = LumenDimens.SafeVertical, bottom = 48.dp),
+                ) {
+                    item(key = SHELF_KEY) {
+                        if (dock.isEmpty()) {
+                            EmptyShelf()
+                        } else {
+                            AppRow(
+                                apps = dock,
+                                actions = dockActions,
+                                lifted = (editor.lifted as? HomeItem.App)?.app,
+                                firstTileFocus = ui.firstFocus,
+                                modifier = Modifier
+                                    .onFocusChanged {
+                                        ui.dockHasFocus = it.hasFocus
+                                        if (it.hasFocus) ui.browsingBelow = false
+                                    }
+                                    // Fades as it scrolls under the top edge, rather than leaving a strip of empty glass there.
+                                    // Each piece faded in place, sparing the GPU an offscreen copy of the whole row on every frame of a scroll.
+                                    .graphicsLayer {
+                                        alpha = ui.listState.visibleFraction(SHELF_KEY).let { ((it - 0.45f) / 0.35f).coerceIn(0f, 1f) }
+                                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                                    },
                             )
                         }
                     }
-                }
-
-                // The top-right corner, on the stage only: the clock opens Control Center. Settings is a tile at the grid's end, as on tvOS.
-                if (state.settings.showClock) {
-                    AnimatedVisibility(
-                        visible = !ui.browsingBelow,
-                        enter = EnterTransition.None,
-                        exit = ExitTransition.None,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = LumenDimens.SafeVertical, end = LumenDimens.SafeHorizontal),
-                    ) {
-                        // Faded here rather than with fadeIn and fadeOut, which would copy it offscreen on every frame
-                        // of the rows sliding, the busiest moment there is.
-                        val clockAlpha = transition.animateFloat(
-                            transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 150) },
-                            label = "clockAlpha",
-                        ) { if (it == EnterExitState.Visible) 1f else 0f }
-                        Box(
-                            Modifier.graphicsLayer {
-                                // Control Center shows the time in this same spot. Kept in place, so focus can come back to it.
-                                alpha = if (ui.controlCenterOpen) 0f else clockAlpha.value
-                                compositingStrategy = CompositingStrategy.ModulateAlpha
-                            },
-                        ) {
-                            HomeClock(device, onClick = { ui.controlCenterOpen = true })
+                    if (continueWatching.isNotEmpty() && !editor.active) {
+                        item(key = CONTINUE_KEY) {
+                            UpNextRow(
+                                items = continueWatching,
+                                heading = "Continue Watching",
+                                firstTile = ui.continueFirstTile,
+                                onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
+                                appName = { pkg -> state.allApps.find { it.packageName == pkg }?.label },
+                                headingAlpha = { below.value },
+                                modifier = Modifier
+                                    .graphicsLayer { translationY = below.value * ContinueBrowseDrop.toPx() - (1f - below.value) * ContinuePeekLift.toPx() }
+                                    .padding(top = 4.dp, bottom = 4.dp)
+                                    .onFocusChanged {
+                                        ui.continueHasFocus = it.hasFocus
+                                        if (it.hasFocus) ui.browsingBelow = true
+                                    },
+                            )
                         }
                     }
+                    item(key = GRID_KEY) {
+                        AppGrid(
+                            tiles = gridTiles,
+                            actions = gridActions,
+                            onOpenSettings = { tile ->
+                                viewModel.lastFocusKey = SETTINGS_FOCUS_KEY
+                                onOpenSettings(tile)
+                            },
+                            lifted = editor.lifted,
+                            firstTileFocus = if (dock.isEmpty()) ui.firstFocus else null,
+                            settingsFocus = ui.settingsFocus,
+                            modifier = Modifier.onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
+                        )
+                    }
                 }
-
-                if (editor.editing) {
-                    LumenText(
-                        "Move the app with the remote, then press Select to save",
-                        LumenType.Body,
-                        // The stage has room at the top; over the grid, the dock is there instead.
-                        modifier = Modifier
-                            .align(if (ui.browsingBelow) Alignment.BottomCenter else Alignment.TopCenter)
-                            .padding(vertical = LumenDimens.SafeVertical)
-                            .liquidGlass(LumenDimens.CapsuleCorner, tint = LumenColors.GlassTintDim)
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
-                    )
-                }
-
-                HomeOverlays(ui, state, viewModel, device, profilePicture, openFolder, folderActions, shelfDock)
             }
+
+            // The top-right corner, on the stage only: the clock opens Control Center. Settings is a tile at the grid's end, as on tvOS.
+            if (state.settings.showClock) {
+                AnimatedVisibility(
+                    visible = !ui.browsingBelow,
+                    enter = EnterTransition.None,
+                    exit = ExitTransition.None,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = LumenDimens.SafeVertical, end = LumenDimens.SafeHorizontal),
+                ) {
+                    // Faded here rather than with fadeIn and fadeOut, which would copy it offscreen on every frame
+                    // of the rows sliding, the busiest moment there is.
+                    val clockAlpha = transition.animateFloat(
+                        transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 150) },
+                        label = "clockAlpha",
+                    ) { if (it == EnterExitState.Visible) 1f else 0f }
+                    Box(
+                        Modifier.graphicsLayer {
+                            // Control Center shows the time in this same spot. Kept in place, so focus can come back to it.
+                            alpha = if (ui.controlCenterOpen) 0f else clockAlpha.value
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        },
+                    ) {
+                        HomeClock(device, onClick = { ui.controlCenterOpen = true })
+                    }
+                }
+            }
+
+            if (editor.editing) {
+                LumenText(
+                    "Move the app with the remote, then press Select to save",
+                    LumenType.Body,
+                    // The stage has room at the top; over the grid, the dock is there instead.
+                    modifier = Modifier
+                        .align(if (ui.browsingBelow) Alignment.BottomCenter else Alignment.TopCenter)
+                        .padding(vertical = LumenDimens.SafeVertical)
+                        .liquidGlass(LumenDimens.CapsuleCorner, tint = LumenColors.GlassTintDim)
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                )
+            }
+
+            HomeOverlays(ui, state, viewModel, device, profilePicture, openFolder, folderActions, shelfDock)
         }
     }
 }

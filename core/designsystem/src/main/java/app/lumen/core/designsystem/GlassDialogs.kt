@@ -42,9 +42,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
@@ -57,9 +55,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
-
-/** Told of each key pressed in a window over the home screen, which the home screen itself never sees. */
-val LocalRemoteActivity = staticCompositionLocalOf<() -> Unit> { {} }
 
 /**
  * Closes the [GlassOverlay] it's read in the way it opened, shrinking back to where it came from, and
@@ -155,12 +150,10 @@ fun GlassOverlay(
         LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
         LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)) }
 
-        val activity = LocalRemoteActivity.current
         Box(
             Modifier
                 .fillMaxSize()
                 .onPreviewKeyEvent {
-                    if (it.type == KeyEventType.KeyDown) activity()
                     // On its way out, it takes no more presses: a second one would act on what's leaving.
                     closing
                 }

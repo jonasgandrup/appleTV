@@ -17,7 +17,6 @@ import app.lumen.core.apps.UpNextItem
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.settings.AppFolder
 import app.lumen.core.settings.LauncherSettings
-import app.lumen.core.settings.ScreensaverType
 import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,9 +104,6 @@ class HomeViewModel(
 
     suspend fun profilePicture(): Bitmap? = wallpapers.profilePicture()
 
-    /** The user's wallpaper photos, which the screensaver prefers over the built-in gradients. */
-    suspend fun screensaverPhotos(): List<String> = wallpapers.list().map { it.path }
-
     /** Artwork the app publishes to its TV channels, for the stage; null when it has none. */
     suspend fun shelfArt(app: AppInfo): ShelfArt? = topShelf.load(app.packageName)
     fun cachedShelfArt(app: AppInfo): ShelfArt? = topShelf.peek(app.packageName)
@@ -177,8 +173,6 @@ class HomeViewModel(
         }
         return created
     }
-
-    fun setScreensaverType(type: ScreensaverType) = viewModelScope.launch { settings.setScreensaverType(type) }
 
     fun renameFolder(id: String, name: String) = viewModelScope.launch {
         val current = state.value

@@ -84,7 +84,6 @@ import app.lumen.core.designsystem.drawGlassRim
 import app.lumen.core.designsystem.rememberFrostedWallpaper
 import app.lumen.core.settings.GradientPreset
 import app.lumen.core.settings.LauncherSettings
-import app.lumen.core.settings.ScreensaverType
 import app.lumen.core.settings.Wallpaper
 import app.lumen.core.system.DeviceStatus
 import app.lumen.core.system.HomeOverride
@@ -95,7 +94,6 @@ private enum class SettingsPage(val title: String, val parent: SettingsPage?, @D
     Main("Settings", null, R.drawable.ic_settings_glyph, "Make Atrium yours. Changes apply instantly."),
     Appearance("Appearance", Main, R.drawable.ic_settings_appearance, "How the home screen looks."),
     Wallpaper("Wallpaper", Appearance, R.drawable.ic_settings_appearance, "Pick a background for the home screen. Focus one to preview it."),
-    ScreenSaver("Screen Saver", Main, R.drawable.ic_settings_screensaver, "Looping scenes when the home screen sits idle. While one runs, Up picks a category, Left and Right change scene, and Down names it."),
     Apps("Apps", Main, R.drawable.ic_settings_apps, "Which apps show on the home screen."),
     HiddenApps("Hidden Apps", Apps, R.drawable.ic_settings_apps, "Apps you've hidden from the home screen. Select one to bring it back."),
     Sound("Sound", Main, R.drawable.ic_settings_sound, "Interface sounds, and what's playing."),
@@ -209,7 +207,6 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                         SettingsPage.Main -> MainPage(rows, ::open)
                         SettingsPage.Appearance -> AppearancePage(rows, settings, viewModel, ::open)
                         SettingsPage.Wallpaper -> WallpaperPage(settings, viewModel, onPreview = { preview = it })
-                        SettingsPage.ScreenSaver -> ScreenSaverPage(settings, viewModel)
                         SettingsPage.Apps -> AppsPage(rows, settings, viewModel, ::open)
                         SettingsPage.HiddenApps -> HiddenAppsPage(viewModel)
                         SettingsPage.Sound -> SoundPage(rows, settings, viewModel)
@@ -317,11 +314,6 @@ private fun rememberInitialFocus(): FocusRequester {
 
 private fun onOff(value: Boolean) = if (value) "On" else "Off"
 
-/** The choices on the Screen Saver page, in minutes; 0 is Never. */
-private val ScreensaverDelays = listOf(2, 5, 10, 15, 0)
-
-private fun screensaverLabel(minutes: Int) = if (minutes == 0) "Never" else "$minutes Minutes"
-
 /** What every row of a page shares: which one takes focus first, and what to show beside the list. */
 private class SettingsRows(val focusRow: String?, val glyph: Int, val onVisual: (SettingsVisual) -> Unit)
 
@@ -367,7 +359,6 @@ private fun SettingsRow(
 private fun MainPage(rows: SettingsRows, onOpen: (SettingsPage, String) -> Unit) {
     val topics = listOf(
         SettingsPage.Appearance to "Wallpaper, the Top Shelf, the clock and your name.",
-        SettingsPage.ScreenSaver to "Scenes or your own photos, and when they start.",
         SettingsPage.Apps to "Phone apps, and apps you've hidden.",
         SettingsPage.Sound to "Click sounds, and Now Playing in Control Center.",
         SettingsPage.HomeButton to "Make the remote's Home button open Atrium.",
@@ -587,44 +578,6 @@ private fun SystemPage(rows: SettingsRows) {
                 value = "Version $version",
                 chevron = true,
                 onClick = { SystemActions.openAppInfo(context, context.packageName) },
-            )
-        }
-    }
-}
-
-/** Lists of choices with a checkmark on the current one, as tvOS's Settings pages have. */
-@Composable
-private fun ScreenSaverPage(settings: LauncherSettings, viewModel: SettingsViewModel) {
-    val first = rememberInitialFocus()
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = ListPadding,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        item { SectionTitle("Show") }
-        items(ScreensaverType.entries) { type ->
-            val current = type == settings.screensaverType
-            MenuRow(
-                title = type.displayName,
-                onClick = { viewModel.setScreensaverType(type) },
-                checked = current,
-                modifier = if (current) Modifier.focusRequester(first) else Modifier,
-            )
-        }
-        item { MenuRow("Show Clock", { viewModel.setScreensaverClock(!settings.screensaverClock) }, value = onOff(settings.screensaverClock)) }
-        item {
-            MenuRow(
-                "Show During Music and Podcasts",
-                { viewModel.setScreensaverDuringMusic(!settings.screensaverDuringMusic) },
-                value = onOff(settings.screensaverDuringMusic),
-            )
-        }
-        item { SectionTitle("Start After") }
-        items(ScreensaverDelays) { minutes ->
-            MenuRow(
-                title = screensaverLabel(minutes),
-                onClick = { viewModel.setScreensaverMinutes(minutes) },
-                checked = minutes == settings.screensaverMinutes,
             )
         }
     }

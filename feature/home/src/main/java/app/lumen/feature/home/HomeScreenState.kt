@@ -24,7 +24,6 @@ import app.lumen.core.apps.UpNextItem
 import app.lumen.core.designsystem.LiveFrost
 import app.lumen.core.designsystem.UiSounds
 import app.lumen.core.settings.AppFolder
-import kotlinx.coroutines.flow.MutableSharedFlow
 
 /**
  * Everything the home screen remembers about what the user is doing on it: where focus is, what's
@@ -66,17 +65,12 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
 
     val editor = HomeEditor()
     val liveFrost = LiveFrost()
-    val screensaverRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** One requester per home screen item, so focus can follow one that moved in Edit Home Screen. */
     fun focusFor(key: String): FocusRequester = tileFocus.getOrPut(key) { FocusRequester() }
 
     /** The requester for [key] if its tile has ever been shown. */
     fun knownFocus(key: String): FocusRequester? = tileFocus[key]
-
-    /** Control Center or a menu is open over the home screen. A folder that's open counts too, but only its screen knows it still exists. */
-    val menuOpen: Boolean
-        get() = controlCenterOpen || optionsFor != null || programOptionsFor != null || folderOptionsFor != null || renaming != null
 
     /** Closes whatever is open over the home screen. */
     fun closeOverlays() {
@@ -128,19 +122,18 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     }
 
     /**
-     * Back climbs to the top row from anywhere, to the app last focused there, and from its first app
-     * starts the screen saver, as on tvOS. While moving an app, it drops the app, keeping the new arrangement.
+     * Back climbs to the top row from anywhere, to the app last focused there. While moving an app, it
+     * drops the app, keeping the new arrangement.
      */
-    private fun back(onFirstApp: Boolean, drop: () -> Unit) {
+    private fun back(drop: () -> Unit) {
         when {
             editor.editing -> drop()
             !dockHasFocus -> returnToDock()
-            onFirstApp -> screensaverRequests.tryEmit(Unit)
         }
     }
 
     /** The home screen's own answer to a key, ahead of Compose's focus handling; true when it's taken. */
-    fun onKey(event: KeyEvent, onFirstApp: Boolean, sounds: UiSounds?, drop: () -> Unit): Boolean {
+    fun onKey(event: KeyEvent, sounds: UiSounds?, drop: () -> Unit): Boolean {
         // Taken here, ahead of Compose, which would otherwise treat Back as a focus move of its own and
         // send focus somewhere unexpected. Acts on a press that began here, not on the release of one
         // that closed an app or a menu.
@@ -148,7 +141,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
             if (event.type == KeyEventType.KeyDown) backPressed = true
             if (event.type == KeyEventType.KeyUp && backPressed) {
                 backPressed = false
-                back(onFirstApp, drop)
+                back(drop)
             }
             return true
         }
