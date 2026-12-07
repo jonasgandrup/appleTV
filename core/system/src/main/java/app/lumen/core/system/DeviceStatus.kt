@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.os.HandlerCompat
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -115,8 +116,13 @@ private class Session(val controller: MediaController, private val onChange: () 
     /** Replaced only when the song changes, so its cover stays the same picture until then. */
     var metadata: MediaMetadata? = controller.metadata
         private set
+    /** When it was paused, on [SystemClock.elapsedRealtime]'s clock; null while it isn't paused. */
+    var pausedSince: Long? = state?.pausedAt()
+        private set
 
     override fun onPlaybackStateChanged(state: PlaybackState?) {
+        // Kept from the moment it paused, as an app can say it's paused again and again while it stays so.
+        pausedSince = if (state?.state == PlaybackState.STATE_PAUSED) pausedSince ?: state.pausedAt() else null
         this.state = state
         onChange()
     }
@@ -130,8 +136,16 @@ private class Session(val controller: MediaController, private val onChange: () 
     override fun onSessionDestroyed() {
         state = null
         metadata = null
+        pausedSince = null
         onChange()
     }
+}
+
+/** When a paused state was set, if the app said; otherwise now, when it's first heard of. */
+private fun PlaybackState.pausedAt(): Long? = if (state != PlaybackState.STATE_PAUSED) {
+    null
+} else {
+    lastPositionUpdateTime.takeIf { it > 0 } ?: SystemClock.elapsedRealtime()
 }
 
 /** Live state of the device, for the status icons by the clock and Control Center. */
@@ -181,13 +195,21 @@ class DeviceStatus(context: Context) {
 
     /**
      * What's playing, preferring what's actually audible. Stays null without notification access. Told by
-     * each app as it changes, and passed on only when something shown would change.
+     * each app as it changes, and passed on only when something shown would change. Something paused is
+     * shown for [PAUSED_SHOWN_MS], as on Apple TV, since apps such as Spotify keep their last song paused
+     * long after it was played. One timer is set for when the soonest of those runs out, replaced each
+     * time an app says something new.
      */
     val nowPlaying: Flow<NowPlaying?> = callbackFlow {
         val handler = Handler(Looper.getMainLooper())
+        val pausedRunsOut = Any()
         var sessions = emptyList<Session>()
         fun publish() {
-            trySend(pickNowPlaying(sessions))
+            handler.removeCallbacksAndMessages(pausedRunsOut)
+            val now = SystemClock.elapsedRealtime()
+            trySend(pickNowPlaying(sessions, now))
+            val untilHidden = sessions.mapNotNull { it.pausedSince?.plus(PAUSED_SHOWN_MS)?.minus(now) }.filter { it > 0 }.minOrNull()
+            if (untilHidden != null) HandlerCompat.postDelayed(handler, { publish() }, pausedRunsOut, untilHidden)
         }
         val listener = MediaSessionManager.OnActiveSessionsChangedListener { active ->
             sessions.forEach { it.controller.unregisterCallback(it) }
@@ -203,6 +225,7 @@ class DeviceStatus(context: Context) {
         }.isSuccess
         if (!allowed) trySend(null)
         awaitClose {
+            handler.removeCallbacksAndMessages(pausedRunsOut)
             if (allowed) manager.removeOnActiveSessionsChangedListener(listener)
             sessions.forEach { it.controller.unregisterCallback(it) }
         }
@@ -247,10 +270,11 @@ class DeviceStatus(context: Context) {
     }
 
     /** From what each session last said, so it asks none of them anything. */
-    private fun pickNowPlaying(sessions: List<Session>): NowPlaying? {
+    private fun pickNowPlaying(sessions: List<Session>, now: Long): NowPlaying? {
         val candidates = sessions.filter { session ->
             session.state?.state in SHOWN_STATES &&
-                !session.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
+                !session.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() &&
+                session.pausedSince.let { it == null || now - it < PAUSED_SHOWN_MS }
         }
         val session = candidates.firstOrNull { it.state?.state in AUDIBLE_STATES } ?: candidates.firstOrNull() ?: return null
         val controller = session.controller
@@ -284,5 +308,7 @@ class DeviceStatus(context: Context) {
         )
         private val AUDIBLE_STATES = setOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING)
         private val SHOWN_STATES = AUDIBLE_STATES + PlaybackState.STATE_PAUSED
+        /** How long something paused stays in Now Playing. */
+        private const val PAUSED_SHOWN_MS = 10 * 60_000L
     }
 }

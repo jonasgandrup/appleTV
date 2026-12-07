@@ -38,7 +38,7 @@ Held on a tile in the top row, the menu opens just above it, so the row stays in
 
 ## Control Center
 
-Hold **Home**, or press **Up** to reach the clock and then **Select**. Glass tiles float over whatever's on screen, with Sleep, Wi-Fi, Screen Saver, Sound, a Sleep Timer, Search and Accessibility. Sound, Wi-Fi and the Sleep Timer open their own glass panels. Tabs along the top work as on Apple TV: **Left** and **Right** move between them, and when music or a podcast is playing or paused in any app that shares it, like Spotify, a Now Playing tab appears with its timeline and controls, and selecting the song opens that app. Small icons by the clock show when there's no internet, a Sleep Timer is running, something is playing, or headphones are connected.
+Hold **Home**, or press **Up** to reach the clock and then **Select**. Glass tiles float over whatever's on screen, with Sleep, Wi-Fi, Screen Saver, Sound, a Sleep Timer, Search and Accessibility. Sound, Wi-Fi and the Sleep Timer open their own glass panels. Tabs along the top work as on Apple TV: **Left** and **Right** move between them, and when music or a podcast is playing in any app that shares it, like Spotify, or was paused in the last 10 minutes, a Now Playing tab appears with its timeline and controls, and selecting the song opens that app. Small icons by the clock show when there's no internet, a Sleep Timer is running, something is playing, or headphones are connected.
 
 ![Control Center over the home screen, with the time and tabs along the top](docs/images/control-center.jpg)
 
