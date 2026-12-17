@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.os.HandlerCompat
@@ -45,6 +46,8 @@ data class NetworkStatus(
 ) {
     enum class Kind { None, WiFi, Ethernet, Other }
 }
+
+private const val TAG = "DeviceStatus"
 
 /** What's playing in another app, and its transport controls. */
 class NowPlaying internal constructor(
@@ -87,7 +90,11 @@ class NowPlaying internal constructor(
     /** Opens the app that's playing, on its own player screen when it says where that is. */
     fun open(context: Context) {
         val options = ActivityOptions.makeBasic()
-        if (Build.VERSION.SDK_INT >= 34) {
+        // Atrium is on screen when this is asked for, which is all the newer mode allows for.
+        if (Build.VERSION.SDK_INT >= 36) {
+            options.pendingIntentBackgroundActivityStartMode = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+        } else if (Build.VERSION.SDK_INT >= 34) {
+            @Suppress("DEPRECATION")
             options.pendingIntentBackgroundActivityStartMode = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
         }
         val opened = runCatching {
@@ -97,6 +104,7 @@ class NowPlaying internal constructor(
             val pm = context.packageManager
             (pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName))?.let { intent ->
                 runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    .onFailure { Log.w(TAG, "Couldn't open $packageName", it) }
             }
         }
     }
@@ -311,7 +319,8 @@ class DeviceStatus(context: Context) {
         val state = session.state
         return NowPlaying(
             packageName = controller.packageName,
-            title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE),
+            // Never empty: only sessions with a title are candidates.
+            title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
             artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf(String::isNotBlank)
                 ?: metadata.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf(String::isNotBlank),
             art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)

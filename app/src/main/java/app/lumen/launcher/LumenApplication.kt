@@ -3,6 +3,7 @@ package app.lumen.launcher
 import android.app.Application
 import android.content.Context
 import android.net.http.HttpResponseCache
+import android.util.Log
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.AppRepository
 import app.lumen.core.apps.TopShelfRepository
@@ -48,6 +49,7 @@ class AppContainer(context: Context) {
         // Off the main thread, as it opens its files.
         scope.launch(Dispatchers.IO) {
             runCatching { HttpResponseCache.install(File(context.cacheDir, HTTP_CACHE_DIR), HTTP_CACHE_BYTES) }
+                .onFailure { Log.w(TAG, "No artwork cache: pictures are downloaded every time", it) }
         }
     }
 
@@ -65,7 +67,9 @@ class AppContainer(context: Context) {
     fun onHidden(asleep: Boolean) {
         releaseRows?.cancel()
         // The cache's index is written lazily, and the process can be ended at any time from here on.
-        scope.launch(Dispatchers.IO) { runCatching { HttpResponseCache.getInstalled()?.flush() } }
+        scope.launch(Dispatchers.IO) {
+            runCatching { HttpResponseCache.getInstalled()?.flush() }.onFailure { Log.w(TAG, "Couldn't save the artwork cache's index", it) }
+        }
         if (asleep) return
         releaseRows = scope.launch {
             delay(ROWS_KEPT_WHILE_HIDDEN_MS)
@@ -78,6 +82,7 @@ class AppContainer(context: Context) {
     }
 
     private companion object {
+        const val TAG = "Atrium"
         const val ROWS_KEPT_WHILE_HIDDEN_MS = 60_000L
         const val HTTP_CACHE_DIR = "http"
         /** The top row's pictures and Continue Watching's at the sizes apps usually publish; the oldest go first. */

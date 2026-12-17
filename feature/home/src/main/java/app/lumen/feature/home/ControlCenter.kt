@@ -52,14 +52,15 @@ import androidx.compose.ui.unit.sp
 import app.lumen.core.designsystem.Avatar
 import app.lumen.core.designsystem.GlassOverlay
 import app.lumen.core.designsystem.LocalOverlayClose
-import app.lumen.core.designsystem.animatePressableScale
 import app.lumen.core.designsystem.LumenColors
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.LumenText
 import app.lumen.core.designsystem.LumenType
 import app.lumen.core.designsystem.MenuRow
+import app.lumen.core.designsystem.animatePressableScale
 import app.lumen.core.designsystem.liquidGlass
 import app.lumen.core.designsystem.rememberClockText
+import app.lumen.core.designsystem.tryRequestFocus
 import app.lumen.core.designsystem.tvClickable
 import app.lumen.core.system.DeviceStatus
 import app.lumen.core.system.NetworkStatus
@@ -151,7 +152,7 @@ internal fun ControlCenter(
         // The buttons are replaced when moving between pages, so focus has to follow.
         LaunchedEffect(page) {
             withFrameNanos { }
-            runCatching { first.requestFocus() }
+            first.tryRequestFocus()
         }
         Column(
             Modifier

@@ -23,6 +23,7 @@ import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.UpNextItem
 import app.lumen.core.designsystem.LiveFrost
 import app.lumen.core.designsystem.UiSounds
+import app.lumen.core.designsystem.tryRequestFocus
 import app.lumen.core.settings.AppFolder
 
 /**
@@ -102,7 +103,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
      */
     suspend fun focusFirstApp() {
         repeat(2) {
-            runCatching { firstFocus.requestFocus() }
+            firstFocus.tryRequestFocus()
             withFrameNanos { }
         }
     }
@@ -117,8 +118,8 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     /** Focus back to the top row, on the app last focused there if it's still around. */
     fun focusDock() {
         // The app last focused there can be gone by now, which leaves its requester unattached.
-        val returned = dockApp?.let { app -> runCatching { focusFor(app).requestFocus() }.isSuccess } ?: false
-        if (!returned) runCatching { firstFocus.requestFocus() }
+        val returned = dockApp?.let { app -> focusFor(app).tryRequestFocus() } ?: false
+        if (!returned) firstFocus.tryRequestFocus()
     }
 
     /**

@@ -21,6 +21,7 @@ import app.lumen.core.designsystem.LumenColors
 import app.lumen.core.designsystem.LumenText
 import app.lumen.core.designsystem.LumenType
 import app.lumen.core.designsystem.MenuRow
+import app.lumen.core.designsystem.tryRequestFocus
 
 /** Where an app can go from tvOS's "Move to" menu. */
 internal sealed interface MoveTarget {
@@ -78,7 +79,7 @@ internal fun AppOptionsDialog(anchor: Rect, options: AppOptions, onDismiss: () -
         // The rows are replaced when moving between the menu and its Move to list, so focus has to follow.
         LaunchedEffect(choosingMove) {
             withFrameNanos { }
-            runCatching { (if (!choosingMove && cameBack) moveRow else firstRow).requestFocus() }
+            (if (!choosingMove && cameBack) moveRow else firstRow).tryRequestFocus()
         }
         if (choosingMove) {
             // Says which list this is, now that the row that led here is gone.

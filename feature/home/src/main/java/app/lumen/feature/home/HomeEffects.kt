@@ -11,6 +11,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalWindowInfo
 import app.lumen.core.apps.UpNextItem
+import app.lumen.core.designsystem.tryRequestFocus
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,14 +43,14 @@ internal fun HomeFocusEffects(
     val windowInfo = LocalWindowInfo.current
     // If the last program goes while focus is on it, focus needs somewhere to land.
     LaunchedEffect(continueWatching.isEmpty()) {
-        if (continueWatching.isEmpty() && ui.continueHasFocus) runCatching { ui.firstFocus.requestFocus() }
+        if (continueWatching.isEmpty() && ui.continueHasFocus) ui.firstFocus.tryRequestFocus()
     }
     LaunchedEffect(ui.refocus) {
         val target = ui.refocus ?: return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
         // The row is gone if that was its last program, which leaves its requester unattached.
-        if (runCatching { target.requestFocus() }.isFailure) runCatching { ui.firstFocus.requestFocus() }
+        if (!target.tryRequestFocus()) ui.firstFocus.tryRequestFocus()
         ui.refocus = null
     }
 
@@ -57,7 +59,7 @@ internal fun HomeFocusEffects(
     LaunchedEffect(editor.lifted, editor.dock, editor.grid) {
         val item = editor.lifted ?: return@LaunchedEffect
         withFrameNanos { }
-        runCatching { ui.focusFor(item.key).requestFocus() }
+        ui.focusFor(item.key).tryRequestFocus()
     }
     // Hand back to the saved arrangement once it matches what was dropped; give up after a moment
     // in case it never will (an app was uninstalled meanwhile, say).
@@ -79,10 +81,8 @@ internal fun HomeFocusEffects(
             SETTINGS_FOCUS_KEY -> ui.settingsFocus
             else -> ui.knownFocus(key)
         }
-        val restored = returning != null && runCatching { returning.requestFocus() }.isSuccess
-        initialFocusDone = restored || runCatching {
-            if (state.allApps.isEmpty()) ui.settingsFocus.requestFocus() else ui.firstFocus.requestFocus()
-        }.isSuccess
+        val restored = returning != null && returning.tryRequestFocus()
+        initialFocusDone = restored || (if (state.allApps.isEmpty()) ui.settingsFocus else ui.firstFocus).tryRequestFocus()
     }
 
     // The arrangement a moved app lands in arrives a moment later, so this tries again as it changes.
@@ -92,7 +92,7 @@ internal fun HomeFocusEffects(
         val inDock = shelfDock.any { it.key == key }
         repeat(PENDING_FOCUS_TRIES) {
             withFrameNanos { }
-            if (runCatching { ui.focusFor(key).requestFocus() }.isSuccess) {
+            if (ui.focusFor(key).tryRequestFocus()) {
                 // Held for a moment, as this can land on the old tile with the new arrangement yet to arrive.
                 delay(SETTLE_TIMEOUT_MS)
                 ui.pendingFocus = null
@@ -132,6 +132,7 @@ internal fun HomeFocusEffects(
     LaunchedEffect(controlCenterRequests) {
         controlCenterRequests.collect {
             ui.controlCenterOpen = true
+            @OptIn(ExperimentalCoroutinesApi::class)
             controlCenterRequests.resetReplayCache()
         }
     }

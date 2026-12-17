@@ -17,8 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,10 +46,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -147,7 +146,7 @@ fun GlassOverlay(
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         LaunchedEffect(window) { window?.setDimAmount(0f) }
         val first = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+        LaunchedEffect(Unit) { first.tryRequestFocus() }
         LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)) }
 
         Box(
@@ -200,25 +199,25 @@ fun TextEntryDialog(
     allowBlank: Boolean = false,
 ) {
     GlassDialog(onDismiss, Alignment.Center, Modifier.width(420.dp)) { first ->
-        var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+        // The cursor starts at the end.
+        val text = rememberTextFieldState(initial)
         var focused by remember { mutableStateOf(false) }
         val close = LocalOverlayClose.current
         fun finish() {
-            val text = value.text.trim()
+            val entered = text.text.trim().toString()
             close {
-                if (text.isNotEmpty() || allowBlank) onDone(text)
+                if (entered.isNotEmpty() || allowBlank) onDone(entered)
                 onDismiss()
             }
         }
         LumenText(title, LumenType.Headline, Modifier.padding(start = 6.dp, bottom = 6.dp))
         BasicTextField(
-            value = value,
-            onValueChange = { value = it },
-            singleLine = true,
+            state = text,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = LumenType.Headline.copy(color = if (focused) LumenColors.OnFocused else LumenColors.TextPrimary),
             cursorBrush = SolidColor(if (focused) LumenColors.OnFocused else LumenColors.TextPrimary),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { finish() }),
+            onKeyboardAction = { finish() },
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(first)

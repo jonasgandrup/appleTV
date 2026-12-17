@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
@@ -48,6 +49,7 @@ class HomeOverrideService : AccessibilityService() {
     private val onHomeHeld = Runnable {
         homeHeld = true
         runCatching { startActivity(HomeOverride.lumenHomeIntent(this).putExtra(HomeOverride.EXTRA_CONTROL_CENTER, true)) }
+            .onFailure { Log.w(TAG, "Couldn't open Control Center", it) }
     }
 
     /** A Sleep Timer has nothing left to do once the TV sleeps by itself. */
@@ -95,6 +97,7 @@ class HomeOverrideService : AccessibilityService() {
         lastRedirect = SystemClock.elapsedRealtime()
         val fromApp = lastApp != null && lastApp != packageName
         runCatching { startActivity(HomeOverride.lumenHomeIntent(this).putExtra(HomeOverride.EXTRA_FROM_APP, fromApp)) }
+            .onFailure { Log.w(TAG, "Couldn't bring Atrium home", it) }
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -116,7 +119,8 @@ class HomeOverrideService : AccessibilityService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
-        runCatching { unregisterReceiver(screenOff) }
+        // Not registered if the service is stopped before it connects.
+        try { unregisterReceiver(screenOff) } catch (e: IllegalArgumentException) { }
         handler.removeCallbacks(onHomeHeld)
         handler.removeCallbacks(redirectLater)
         scope.cancel()
@@ -124,6 +128,7 @@ class HomeOverrideService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "HomeOverride"
         /** The running service, while it's turned on. */
         @Volatile
         private var instance: HomeOverrideService? = null

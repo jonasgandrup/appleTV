@@ -1,5 +1,6 @@
 package app.lumen.feature.settings
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,6 +67,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import app.lumen.core.designsystem.GradientFill
 import app.lumen.core.designsystem.rememberWallpaperImage
+import app.lumen.core.designsystem.tryRequestFocus
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
@@ -307,7 +309,7 @@ private fun rememberInitialFocus(): FocusRequester {
     val requester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { requester.requestFocus() }
+        requester.tryRequestFocus()
     }
     return requester
 }
@@ -619,7 +621,12 @@ private fun WallpaperPage(settings: LauncherSettings, viewModel: SettingsViewMod
             }
         }
         if (canPick) {
-            item { MenuRow("Import from Device…", { runCatching { picker.launch(arrayOf("image/*")) } }) }
+            item {
+                MenuRow("Import from Device…", {
+                    // Checked for already, but a picker can still be turned off or removed.
+                    try { picker.launch(arrayOf("image/*")) } catch (e: ActivityNotFoundException) { }
+                })
+            }
         }
         item {
             LumenText(

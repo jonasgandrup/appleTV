@@ -77,7 +77,7 @@ internal fun UpNextRow(
             modifier = Modifier
                 .fillMaxWidth()
                 // Entering for the first time starts at the first tile, wherever focus came from.
-                .focusRestorer { firstTile },
+                .focusRestorer(firstTile),
             contentPadding = PaddingValues(start = LumenDimens.SafeHorizontal, end = LumenDimens.SafeHorizontal, top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(LumenDimens.TileSpacing),
         ) {
