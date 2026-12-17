@@ -22,7 +22,6 @@ object LumenColors {
     val TextSecondary = Color(0xA3FFFFFF)
     val TextTertiary = Color(0x66FFFFFF)
     val Surface = Color(0x1FFFFFFF)
-    val SurfaceRaised = Color(0xFF1C1C1E)
     val Focused = Color(0xFFFFFFFF)
     val OnFocused = Color(0xFF0C0C0E)
     /** Glass carrying text, like panels and menus. */

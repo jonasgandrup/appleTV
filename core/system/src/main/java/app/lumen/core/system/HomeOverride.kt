@@ -44,10 +44,6 @@ object HomeOverride {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
 
-    /** The `adb shell settings` value that enables the service, for the docs and settings screen. */
-    fun serviceComponent(context: Context): String =
-        ComponentName(context, HomeOverrideService::class.java).flattenToString()
-
     /** An intent extra: open Control Center once Lumen is in front, for Home held down. */
     const val EXTRA_CONTROL_CENTER = "app.lumen.core.system.CONTROL_CENTER"
 
