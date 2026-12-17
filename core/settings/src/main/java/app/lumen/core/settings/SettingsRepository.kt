@@ -72,13 +72,6 @@ class SettingsRepository(context: Context) {
         store.edit { it[Keys.RemovedPrograms] = programs.encodeRemoved() }
     }
 
-    suspend fun recordLaunch(packageName: String) {
-        store.edit {
-            val recents = it[Keys.Recents].decodeList()
-            it[Keys.Recents] = (listOf(packageName) + (recents - packageName)).take(MAX_RECENTS).encodeList()
-        }
-    }
-
     suspend fun setWallpaper(wallpaper: Wallpaper) = set(Keys.Wallpaper, wallpaper.encode())
     suspend fun setAmbientBackdrop(enabled: Boolean) = set(Keys.AmbientBackdrop, enabled)
     suspend fun setShowClock(enabled: Boolean) = set(Keys.ShowClock, enabled)
@@ -108,7 +101,6 @@ class SettingsRepository(context: Context) {
             profileName = this[Keys.ProfileName].orEmpty(),
             hidden = this[Keys.Hidden].orEmpty(),
             removedPrograms = this[Keys.RemovedPrograms].decodeRemoved(),
-            recents = this[Keys.Recents].decodeList(),
             wallpaper = Wallpaper.decode(this[Keys.Wallpaper]),
             ambientBackdrop = this[Keys.AmbientBackdrop] ?: defaults.ambientBackdrop,
             showClock = this[Keys.ShowClock] ?: defaults.showClock,
@@ -126,7 +118,6 @@ class SettingsRepository(context: Context) {
         val ProfileName = stringPreferencesKey("profile_name")
         val Hidden = stringSetPreferencesKey("hidden")
         val RemovedPrograms = stringPreferencesKey("removed_programs")
-        val Recents = stringPreferencesKey("recents")
         val Wallpaper = stringPreferencesKey("wallpaper")
         val AmbientBackdrop = booleanPreferencesKey("ambient_backdrop")
         val ShowClock = booleanPreferencesKey("show_clock")
@@ -136,7 +127,6 @@ class SettingsRepository(context: Context) {
     }
 
     private companion object {
-        const val MAX_RECENTS = 10
         const val MAX_REMOVED_PROGRAMS = 200
 
         // Package names never contain newlines, so a newline-joined string keeps order cheaply.

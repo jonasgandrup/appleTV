@@ -24,4 +24,5 @@ dependencies {
     implementation(libs.bundles.compose)
     implementation(project(":core:settings"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
 }

@@ -1,9 +1,12 @@
 package app.lumen.core.system
 
 import android.app.ActivityOptions
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -21,7 +24,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.os.HandlerCompat
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -231,6 +236,30 @@ class DeviceStatus(context: Context) {
         }
     }.distinctUntilChanged { old, new -> old === new || (old != null && new != null && old.matches(new)) }
 
+    /**
+     * [headphoneVolume] now, then again each time the volume changes, whether from here or from the
+     * remote's volume keys.
+     */
+    val headphoneVolumeChanges: Flow<Float> = callbackFlow {
+        fun publish() = trySend(headphoneVolume())
+        val main = Handler(Looper.getMainLooper())
+        // Android says so at once, though this broadcast isn't in the public SDK. It also writes the new
+        // volume to the system settings a moment later, which is watched too, in case the broadcast ever stops.
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { publish() }
+        }
+        val saved = object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) { publish() }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(VOLUME_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+        context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, saved)
+        publish()
+        awaitClose {
+            context.unregisterReceiver(receiver)
+            context.contentResolver.unregisterContentObserver(saved)
+        }
+    }.distinctUntilChanged()
+
     /** The volume of what's connected, 0..1, for headphones; the TV's own volume is out of an app's reach. */
     fun headphoneVolume(): Float {
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -306,6 +335,8 @@ class DeviceStatus(context: Context) {
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_USB_HEADSET,
         )
+        /** AudioManager.VOLUME_CHANGED_ACTION, which the public SDK leaves out. */
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
         private val AUDIBLE_STATES = setOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING)
         private val SHOWN_STATES = AUDIBLE_STATES + PlaybackState.STATE_PAUSED
         /** How long something paused stays in Now Playing. */

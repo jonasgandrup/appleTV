@@ -312,6 +312,8 @@ private fun SoundPanel(status: ControlCenterStatus, onClickSounds: (Boolean) -> 
         PanelText("Playing on ${headphones ?: "TV"}")
         if (headphones != null) {
             var volume by remember { mutableFloatStateOf(status.device.headphoneVolume()) }
+            // Follows the remote's volume keys too, and other headphones taking over.
+            LaunchedEffect(headphones) { status.device.headphoneVolumeChanges.collect { volume = it } }
             fun change(up: Boolean) {
                 status.device.adjustVolume(up)
                 volume = status.device.headphoneVolume()

@@ -81,7 +81,9 @@ internal fun UpNextRow(
             contentPadding = PaddingValues(start = LumenDimens.SafeHorizontal, end = LumenDimens.SafeHorizontal, top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(LumenDimens.TileSpacing),
         ) {
-            itemsIndexed(items) { index, item ->
+            // Keyed by program, so focus stays on the one it was on when the row changes around it, as
+            // when something new comes in at the front of Continue Watching.
+            itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                 UpNextTile(
                     item,
                     appName(item.packageName),

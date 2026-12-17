@@ -99,7 +99,7 @@ class HomeViewModel(
     }
 
     fun launch(app: AppInfo, options: Bundle? = null) {
-        if (launcher.launch(app, options)) viewModelScope.launch { settings.recordLaunch(app.packageName) }
+        launcher.launch(app, options)
     }
 
     suspend fun profilePicture(): Bitmap? = wallpapers.profilePicture()

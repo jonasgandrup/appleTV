@@ -18,8 +18,6 @@ data class LauncherSettings(
      * did. Apps' own lists are read-only here, so this hides them, until that place changes.
      */
     val removedPrograms: Map<String, String> = emptyMap(),
-    /** Most recent first. Only launches made from Lumen are tracked. */
-    val recents: List<String> = emptyList(),
     val wallpaper: Wallpaper = Wallpaper.Default,
     /** Tint the background with the focused app's artwork. */
     val ambientBackdrop: Boolean = true,

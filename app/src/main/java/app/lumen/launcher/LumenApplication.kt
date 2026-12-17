@@ -2,6 +2,7 @@ package app.lumen.launcher
 
 import android.app.Application
 import android.content.Context
+import android.net.http.HttpResponseCache
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.AppRepository
 import app.lumen.core.apps.TopShelfRepository
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 class LumenApplication : Application() {
 
@@ -38,6 +40,15 @@ class AppContainer(context: Context) {
     val sounds by lazy { UiSounds(context) }
     private var releaseRows: Job? = null
 
+    init {
+        // Apps' artwork kept on disk, which HttpURLConnection uses by itself: reading the rows again after
+        // they were let go of (see onHidden) finds the same pictures here instead of downloading them all.
+        // Off the main thread, as it opens its files.
+        scope.launch(Dispatchers.IO) {
+            runCatching { HttpResponseCache.install(File(context.cacheDir, HTTP_CACHE_DIR), HTTP_CACHE_BYTES) }
+        }
+    }
+
     /**
      * Another app has the screen. Rows are let go of after a while, as this process stays alive behind that
      * app and they'd otherwise come out of the memory it, and whatever is paused behind it, could use. Not
@@ -51,6 +62,8 @@ class AppContainer(context: Context) {
      */
     fun onHidden(asleep: Boolean) {
         releaseRows?.cancel()
+        // The cache's index is written lazily, and the process can be ended at any time from here on.
+        scope.launch(Dispatchers.IO) { runCatching { HttpResponseCache.getInstalled()?.flush() } }
         if (asleep) return
         releaseRows = scope.launch {
             delay(ROWS_KEPT_WHILE_HIDDEN_MS)
@@ -64,5 +77,8 @@ class AppContainer(context: Context) {
 
     private companion object {
         const val ROWS_KEPT_WHILE_HIDDEN_MS = 60_000L
+        const val HTTP_CACHE_DIR = "http"
+        /** The top row's pictures and Continue Watching's at the sizes apps usually publish; the oldest go first. */
+        const val HTTP_CACHE_BYTES = 48L * 1024 * 1024
     }
 }

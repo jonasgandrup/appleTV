@@ -29,6 +29,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What an app shows above the top row, as a Top Shelf's row of tiles does on tvOS: what the user is in
@@ -67,7 +68,16 @@ class UpNextItem(
     internal val place: String,
     /** Differs whenever anything drawn on this tile would, so an unchanged tile needn't be made again. */
     internal val key: String,
-)
+) {
+    /**
+     * Which program this is, staying the same as the user watches it, so a row can follow it as it moves.
+     * No two in a row share one.
+     */
+    val id: String get() = programKey(packageName, title)
+}
+
+/** Which program this is, for telling programs apart and for remembering ones the user removed. */
+private fun programKey(packageName: String, title: String?) = "$packageName|$title"
 
 /**
  * Reads what apps publish to the system TV provider: each app's row above the top row, like tvOS's
@@ -99,6 +109,8 @@ class TopShelfRepository(context: Context) {
 
     private val watchNextChanged = MutableStateFlow(0)
     private val anythingChanged = MutableStateFlow(0)
+    /** Every change the provider has told of, so a read can tell whether one came while it was under way. */
+    private val changeCount = AtomicInteger()
 
     /**
      * Goes up each time the TV provider says an app changed its Watch Next, which is all Continue Watching
@@ -126,6 +138,8 @@ class TopShelfRepository(context: Context) {
     private inner class Changes(private val watchNext: Boolean) : ContentObserver(null) {
         override fun onChange(selfChange: Boolean) {
             trustsChanges = true
+            // Counted before anything is expired, which [refresh] relies on to catch a change that lands mid-read.
+            changeCount.incrementAndGet()
             expireAll()
             if (watchNext) watchNextChanged.update { it + 1 }
             anythingChanged.update { it + 1 }
@@ -161,6 +175,7 @@ class TopShelfRepository(context: Context) {
     suspend fun refresh(packageName: String): ShelfArt? {
         if (!hasPermission) return null
         return withContext(Dispatchers.IO) {
+            val readFrom = changeCount.get()
             val loaded = try {
                 query(packageName)
             } catch (e: CancellationException) {
@@ -186,6 +201,11 @@ class TopShelfRepository(context: Context) {
                 else -> now + CACHE_MS
             }
             cache[packageName] = Entry(art, staleAt, complete, loaded?.source)
+            // An app may have published something while this was being read, which could be missing from
+            // it. That change's expiry may have come before the line above and been overwritten by it, so
+            // it's done again here. Checked after writing, as the change is counted before it expires
+            // anything: either the expiry comes after the write, or the count shows here.
+            if (changeCount.get() != readFrom) expire(packageName)
             art
         }
     }
@@ -196,6 +216,11 @@ class TopShelfRepository(context: Context) {
     /** Everything is reread the next time it's asked for, while still showing what's known until then. */
     fun expireAll() {
         cache.replaceAll { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
+    }
+
+    /** [packageName]'s row is reread the next time it's asked for, still showing until then. */
+    private fun expire(packageName: String) {
+        cache.computeIfPresent(packageName) { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
     }
 
     /**
@@ -218,7 +243,12 @@ class TopShelfRepository(context: Context) {
                 val watchNext = runCatching { programs(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, MAX_UP_NEXT) }.getOrDefault(emptyList())
                 if (watchNext.isNotEmpty()) Log.d(TAG, "$packageName Watch Next types: ${watchNext.map { it.watchNextType }}")
                 watchNext.filter { it.isContinuing }.map { packageName to it }
-            }.sortedByDescending { (_, program) -> program.rank }.take(MAX_CONTINUING)
+            }
+                .sortedByDescending { (_, program) -> program.rank }
+                // An app can list one show twice, as both the episode underway and the next one. Only the most
+                // recent stays, as the row tells its tiles apart by app and title.
+                .distinctBy { (packageName, program) -> programKey(packageName, program.title) }
+                .take(MAX_CONTINUING)
             val signature = programs.joinToString("|") { (packageName, it) -> "$packageName${it.title}${it.detail}${it.badge}${it.progress}${it.intentUri}" }
             if (signature == continuingSignature) return@withContext continuing
             coroutineScope {
@@ -250,12 +280,10 @@ class TopShelfRepository(context: Context) {
         val key = programKey(item.packageName, item.title)
         // Taken out first, so the newest removal goes last and is the last to be forgotten.
         removedPrograms = removedPrograms - key + (key to item.place)
-        cache.computeIfPresent(item.packageName) { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
+        expire(item.packageName)
         continuing = continuing.filterNot { it.packageName == item.packageName && it.title == item.title }
         return continuing
     }
-
-    private fun programKey(packageName: String, title: String?) = "$packageName|$title"
 
     /** Whether a read that came up short lost something, rather than the app having dropped it. */
     private fun ShelfArt?.isWorseThan(previous: ShelfArt): Boolean =

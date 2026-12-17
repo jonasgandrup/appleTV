@@ -1,5 +1,9 @@
 package app.lumen.core.designsystem
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.text.format.DateFormat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -29,7 +33,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,7 +65,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -360,19 +367,37 @@ fun MenuRow(
 @Composable
 fun rememberClockText(): Pair<String, String> {
     val context = LocalContext.current
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(60_000 - now % 60_000)
-        }
-    }
+    // Android says when the minute turns, rather than this counting to it: a timer's clock stops while the
+    // TV sleeps, which left the time from before for up to a minute after waking. Read again on every return.
+    val ticks = remember(context) { minuteTicks(context.applicationContext) }
+    val now by ticks.collectAsStateWithLifecycle(System.currentTimeMillis())
     val pattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm"
     val time = remember(now, pattern) { SimpleDateFormat(pattern, Locale.getDefault()).format(Date(now)) }
     val date = remember(now) {
         SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEEdMMMM"), Locale.getDefault()).format(Date(now))
     }
     return time to date
+}
+
+/**
+ * The time now, then again each time the minute turns, the time is set, or the time zone changes. A
+ * minute that turned while the TV slept is told on waking.
+ */
+private fun minuteTicks(context: Context): Flow<Long> = callbackFlow {
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            trySend(System.currentTimeMillis())
+        }
+    }
+    val filter = IntentFilter().apply {
+        addAction(Intent.ACTION_TIME_TICK)
+        addAction(Intent.ACTION_TIME_CHANGED)
+        addAction(Intent.ACTION_TIMEZONE_CHANGED)
+    }
+    ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    // After registering, so no turn of the minute can fall between the two.
+    trySend(System.currentTimeMillis())
+    awaitClose { context.unregisterReceiver(receiver) }
 }
 
 /**
