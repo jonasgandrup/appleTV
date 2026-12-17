@@ -2,8 +2,11 @@
 <!-- Applies to every module: lint looks for this file in each module's folder and the folders above it. -->
 <lint>
     <!--
-        Misreads produceState's overloads that take keys: every call it flags does assign `value`.
-        Try turning it back on after updating Compose.
+        The launcher icon stays in mipmap-anydpi-v26, though minSdk is 26: AGP 9.5 drops an adaptive
+        icon from an unversioned mipmap-anydpi folder as it merges resources, and the build then can't
+        find it. Try moving it after updating AGP.
     -->
-    <issue id="ProduceStateDoesNotAssignValue" severity="ignore" />
+    <issue id="ObsoleteSdkInt">
+        <ignore path="app/src/main/res/mipmap-anydpi-v26" />
+    </issue>
 </lint>

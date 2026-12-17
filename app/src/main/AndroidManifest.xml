@@ -1,17 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!--
+      Nothing is backed up. allowBackup="false" says so to Android 11 and earlier, which then need no
+      fullBackupContent; Android 12 and later read the data extraction rules instead.
+    -->
     <application
         android:name=".LumenApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@drawable/banner"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Lumen">
+        android:theme="@style/Theme.Lumen"
+        tools:ignore="DataExtractionRules">
 
         <!--
           singleTask + HOME: pressing Home always returns to this one instance (delivered via
@@ -25,7 +32,6 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:resumeWhilePausing="true"
-            android:screenOrientation="landscape"
             android:stateNotNeeded="true"
             android:windowSoftInputMode="adjustPan">
             <intent-filter>
