@@ -6,6 +6,7 @@ import android.net.http.HttpResponseCache
 import android.util.Log
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.AppRepository
+import app.lumen.core.apps.RemovedProgramsStore
 import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.designsystem.UiSounds
 import app.lumen.core.settings.SettingsRepository
@@ -37,7 +38,10 @@ class AppContainer(context: Context) {
     val settings = SettingsRepository(context)
     val apps = AppRepository(context, scope)
     val launcher = AppLauncher(context)
-    val topShelf = TopShelfRepository(context)
+    val topShelf = TopShelfRepository(context, scope, removals = object : RemovedProgramsStore {
+        override suspend fun load() = settings.removedPrograms()
+        override suspend fun save(removed: Map<String, String>) = settings.setRemovedPrograms(removed)
+    })
     val wallpapers = WallpaperLibrary(context)
     val device = DeviceStatus(context)
     val sounds by lazy { UiSounds(context) }

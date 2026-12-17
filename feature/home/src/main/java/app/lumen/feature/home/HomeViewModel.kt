@@ -86,8 +86,6 @@ class HomeViewModel(
 
     /** Whether the home screen is in front, as it tells [onScreen]. */
     private val shown = MutableStateFlow(false)
-    /** Whether the programs the user removed are known, so no read shows one of them. */
-    private val removalsKnown = MutableStateFlow(false)
 
     private val rows = ProgramRows(
         source = topShelf,
@@ -98,7 +96,7 @@ class HomeViewModel(
             if (current.settings.ambientBackdrop) current.favorites.map(AppInfo::packageName) else emptyList()
         },
         watchNextApps = state.map { current -> current.allApps.filter(AppInfo::isTvApp).map(AppInfo::packageName) },
-        onScreen = combine(shown, removalsKnown) { isShown, known -> isShown && known },
+        onScreen = shown,
     )
 
     /** The stage's row of programs; check its package against [hero] before showing it. See [ProgramRows.shelfArt]. */
@@ -109,10 +107,6 @@ class HomeViewModel(
 
     init {
         seedFavorites()
-        viewModelScope.launch {
-            topShelf.removedPrograms = settings.removedPrograms()
-            removalsKnown.value = true
-        }
     }
 
     /** The home screen is in front, or no longer is: programs are read only while it is. */
@@ -134,10 +128,8 @@ class HomeViewModel(
 
     fun setClickSounds(enabled: Boolean) = viewModelScope.launch { settings.setNavigationSounds(enabled) }
 
-    fun removeProgram(item: UpNextItem) {
-        rows.remove(item)
-        viewModelScope.launch { settings.setRemovedPrograms(topShelf.removedPrograms) }
-    }
+    /** Takes [item] out of Continue Watching until the user watches more of it, or a new episode is out. */
+    fun removeProgram(item: UpNextItem) = rows.remove(item)
 
     /** Which tile had focus when the home screen was last left, so coming back lands there. */
     var lastFocusKey: String? = null

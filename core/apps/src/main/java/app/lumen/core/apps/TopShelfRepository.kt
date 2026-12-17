@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -88,7 +89,12 @@ class UpNextItem(
  * then is anything read again: see [watchNextChanges]. A read that fails never replaces a good result:
  * only what the app actually published does.
  */
-class TopShelfRepository(context: Context) : ProgramSource {
+class TopShelfRepository(
+    context: Context,
+    /** Lives as long as this does: it keeps the programs the user removed saved. */
+    scope: CoroutineScope,
+    removals: RemovedProgramsStore,
+) : ProgramSource {
 
     private val context = context.applicationContext
     private val cache = ConcurrentHashMap<String, Entry>()
@@ -100,9 +106,8 @@ class TopShelfRepository(context: Context) : ProgramSource {
     private var continuing: List<UpNextItem> = emptyList()
     private var continuingSignature: String? = null
 
-    /** Programs the user removed, and where they were in each then. See [removeProgram]. */
-    @Volatile
-    var removedPrograms: Map<String, String> = emptyMap()
+    /** Programs the user removed. See [removeProgram]. */
+    private val removed = RemovedPrograms(removals, scope)
 
     private val watchNextChanged = MutableStateFlow(0)
     private val anythingChanged = MutableStateFlow(0)
@@ -176,6 +181,7 @@ class TopShelfRepository(context: Context) : ProgramSource {
     /** Reads [packageName]'s art again whatever the cache says. Hands back what was already there if nothing changed, or if the read failed. */
     override suspend fun refresh(packageName: String): ShelfArt? {
         if (!hasPermission) return null
+        removed.awaitRead()
         return withContext(Dispatchers.IO) {
             val readFrom = changeCount.get()
             val loaded = try {
@@ -240,6 +246,7 @@ class TopShelfRepository(context: Context) : ProgramSource {
      */
     override suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
         if (!hasPermission) return emptyList()
+        removed.awaitRead()
         return withContext(Dispatchers.IO) {
             val programs = packageNames.flatMap { packageName ->
                 val watchNext = runCatching { programs(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, MAX_UP_NEXT) }.getOrDefault(emptyList())
@@ -274,9 +281,7 @@ class TopShelfRepository(context: Context) : ProgramSource {
      * reads rows hears of it as of any other change, and reads its app's row and Continue Watching again.
      */
     override fun removeProgram(item: UpNextItem): List<UpNextItem> {
-        val key = programKey(item.packageName, item.title)
-        // Taken out first, so the newest removal goes last and is the last to be forgotten.
-        removedPrograms = removedPrograms - key + (key to item.place)
+        removed.add(item.packageName, item.title, item.place)
         // Counted like a change from the provider, so a read already under way can't put it back.
         changeCount.incrementAndGet()
         expire(item.packageName)
@@ -359,7 +364,7 @@ class TopShelfRepository(context: Context) : ProgramSource {
                     val caption = caption(type, position, duration, episode)
                     val title = c.stringOrNull(TITLE)
                     val place = placeOf(episode, position)
-                    if (isWatchNext && removedPrograms.hides(packageName, title, place)) continue
+                    if (isWatchNext && removed.hides(packageName, title, place)) continue
                     add(Program(title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI), progress, caption.detail, caption.badge, type, place))
                 }
             }.sortedByDescending { it.rank }.take(limit)
