@@ -1,18 +1,13 @@
 plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.lumen.android.application)
+    alias(libs.plugins.lumen.compose)
 }
 
 android {
     namespace = "app.lumen.launcher"
-    compileSdk {
-        version = release(37) { minorApiLevel = 1 }
-    }
 
     defaultConfig {
         applicationId = "app.lumen.launcher"
-        minSdk = 26
-        targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
     }
@@ -28,15 +23,6 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    buildFeatures { compose = true }
-}
-
-kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
 dependencies {
@@ -48,8 +34,6 @@ dependencies {
     implementation(project(":feature:home"))
     implementation(project(":feature:settings"))
 
-    implementation(platform(libs.compose.bom))
-    implementation(libs.bundles.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

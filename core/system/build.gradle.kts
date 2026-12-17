@@ -1,22 +1,8 @@
 plugins {
-    alias(libs.plugins.android.library)
+    alias(libs.plugins.lumen.android.library)
 }
 
-android {
-    namespace = "app.lumen.core.system"
-    compileSdk {
-        version = release(37) { minorApiLevel = 1 }
-    }
-    defaultConfig { minSdk = 26 }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-}
-
-kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
-}
+android { namespace = "app.lumen.core.system" }
 
 dependencies {
     implementation(project(":core:settings"))

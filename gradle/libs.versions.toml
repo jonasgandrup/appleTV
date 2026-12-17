@@ -26,6 +26,9 @@ junit = { group = "junit", name = "junit", version.ref = "junit" }
 # The JSON Android has built in, for tests that run off the device, where it is only a stub.
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 
+# For the build's own conventions, in build-logic.
+android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
+
 [bundles]
 compose = ["compose-ui", "compose-ui-graphics", "compose-foundation"]
 
@@ -34,3 +37,7 @@ android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+# The build's own, from build-logic.
+lumen-android-application = { id = "lumen.android.application" }
+lumen-android-library = { id = "lumen.android.library" }
+lumen-compose = { id = "lumen.compose" }

@@ -1,28 +1,11 @@
 plugins {
-    alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.lumen.android.library)
+    alias(libs.plugins.lumen.compose)
 }
 
-android {
-    namespace = "app.lumen.core.designsystem"
-    compileSdk {
-        version = release(37) { minorApiLevel = 1 }
-    }
-    defaultConfig { minSdk = 26 }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    buildFeatures { compose = true }
-}
-
-kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
-}
+android { namespace = "app.lumen.core.designsystem" }
 
 dependencies {
-    implementation(platform(libs.compose.bom))
-    implementation(libs.bundles.compose)
     api(project(":core:wallpaper"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

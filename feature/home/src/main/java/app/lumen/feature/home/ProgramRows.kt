@@ -163,7 +163,8 @@ internal suspend fun readWhenTold(
             // Not yet heard from, the provider may never say when an app publishes late, so look once more.
             if (!told && !trusted()) {
                 delay(recheckMs)
-                read()
+                // Only a second look: what was read stands as of the first.
+                val _ = read()
             }
         }
     }
