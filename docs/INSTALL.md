@@ -189,6 +189,9 @@ settings are saved. How it looks and feels still needs the TV.
 - **Emulator:** create an *Android TV (1080p)* device with a Google TV system image in Android
   Studio's Device Manager. Use the arrow keys and Enter; hold Enter for options.
 - **Logs:** `adb logcat --pid=$(adb shell pidof app.lumen.launcher)`
+- **Smoothness:** `scripts/jank.sh` walks the home screen the same way every time and prints how many
+  frames were janky, so you can run it before and after a change on the same TV and compare.
+  `scripts/jank.sh --by-hand` counts while you use the TV yourself.
 - **Screenshot:** `adb exec-out screencap -p > screen.png`
 - **Reset Atrium's settings:** `adb shell pm clear app.lumen.launcher`
 - **Custom font:** drop an `.ttf` into `core/designsystem/src/main/res/font/` and set `Family`
