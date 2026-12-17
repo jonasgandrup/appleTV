@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import app.lumen.core.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
@@ -101,7 +102,8 @@ class HomeOverrideService : AccessibilityService() {
             .onFailure { Log.w(TAG, "Couldn't bring Atrium home", it) }
     }
 
-    override fun onKeyEvent(event: KeyEvent): Boolean {
+    @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
+    public override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_HOME || !enabled) return false
         when (event.action) {
             KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
