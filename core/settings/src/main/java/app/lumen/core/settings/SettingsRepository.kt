@@ -2,7 +2,6 @@ package app.lumen.core.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -21,9 +20,9 @@ import java.io.IOException
 // Top-level delegate: one DataStore per process, shared by the activity and the accessibility service.
 private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(name = "launcher_settings")
 
-class SettingsRepository(context: Context) {
+class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
 
-    private val store = context.applicationContext.launcherDataStore
+    constructor(context: Context) : this(context.applicationContext.launcherDataStore)
 
     private val preferences: Flow<Preferences> = store.data
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
@@ -39,33 +38,26 @@ class SettingsRepository(context: Context) {
      */
     suspend fun removedPrograms(): Map<String, String> = preferences.first()[Keys.RemovedPrograms].decodeRemoved()
 
+    /** The first run's top row. Only once: if it's been set already, by this or another screen, that stands. */
     suspend fun initializeFavorites(packages: List<String>) {
         store.edit {
+            if (it[Keys.FavoritesInitialized] == true) return@edit
             it[Keys.Favorites] = packages.encodeList()
             it[Keys.FavoritesInitialized] = true
         }
     }
 
-    suspend fun toggleFavorite(packageName: String) = editFavorites { list ->
-        if (packageName in list) list - packageName else list + packageName
-    }
-
-    /** Saves a whole home screen arrangement at once, as tvOS does when an app is dropped in Edit Home Screen. */
-    suspend fun saveArrangement(favorites: List<String>, grid: List<String>) {
+    /**
+     * Changes the home screen's arrangement. [change] is given the settings as they are at that moment, inside
+     * the save, so edits made one after another each build on the last rather than on what was on screen.
+     */
+    suspend fun editHome(change: (LauncherSettings) -> HomeLayout) {
         store.edit {
-            it[Keys.Favorites] = favorites.encodeList()
+            val layout = change(it.toSettings())
+            it[Keys.Favorites] = layout.favorites.encodeList()
             it[Keys.FavoritesInitialized] = true
-            it[Keys.GridOrder] = grid.encodeList()
-        }
-    }
-
-    /** Saves the arrangement together with its folders, as moving an app in or out of one changes both. */
-    suspend fun saveHome(favorites: List<String>, grid: List<String>, folders: List<AppFolder>) {
-        store.edit {
-            it[Keys.Favorites] = favorites.encodeList()
-            it[Keys.FavoritesInitialized] = true
-            it[Keys.GridOrder] = grid.encodeList()
-            it[Keys.Folders] = folders.encodeFolders()
+            it[Keys.GridOrder] = layout.gridOrder.encodeList()
+            it[Keys.Folders] = layout.folders.encodeFolders()
         }
     }
 
@@ -90,13 +82,6 @@ class SettingsRepository(context: Context) {
 
     private suspend fun <T> set(key: Preferences.Key<T>, value: T) {
         store.edit { it[key] = value }
-    }
-
-    private suspend fun editFavorites(transform: (List<String>) -> List<String>) {
-        store.edit { prefs: MutablePreferences ->
-            prefs[Keys.Favorites] = transform(prefs[Keys.Favorites].decodeList()).encodeList()
-            prefs[Keys.FavoritesInitialized] = true
-        }
     }
 
     private fun Preferences.toSettings(): LauncherSettings {

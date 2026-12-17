@@ -5,6 +5,13 @@ import app.lumen.core.wallpaper.Wallpaper
 /** A folder of apps on the home screen, as on tvOS. [apps] are package names, in order. */
 data class AppFolder(val id: String, val name: String, val apps: List<String>)
 
+/** The home screen's arrangement as saved: the top row, the grid's order, and the folders. See [LauncherSettings]. */
+data class HomeLayout(
+    val favorites: List<String>,
+    val gridOrder: List<String>,
+    val folders: List<AppFolder>,
+)
+
 data class LauncherSettings(
     /** Ordered package names pinned to the Top Shelf. */
     val favorites: List<String> = emptyList(),
@@ -25,4 +32,6 @@ data class LauncherSettings(
     val homeOverride: Boolean = true,
     /** Soft ticks when moving focus and selecting, like tvOS. */
     val navigationSounds: Boolean = true,
-)
+) {
+    val home: HomeLayout get() = HomeLayout(favorites, gridOrder, folders)
+}
