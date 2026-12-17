@@ -34,15 +34,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -90,6 +92,7 @@ import app.lumen.core.system.HomeOverride
 import app.lumen.core.system.SystemActions
 import app.lumen.core.wallpaper.GradientPreset
 import app.lumen.core.wallpaper.Wallpaper
+import kotlinx.coroutines.flow.first
 
 /** Where a page sits in the tree, what it's for, and the picture beside its list. */
 private enum class SettingsPage(val title: String, val parent: SettingsPage?, @DrawableRes val glyph: Int, val description: String) {
@@ -304,11 +307,15 @@ private val GlyphIconSize = 76.dp
 private val GlyphTop = Color(0xFF77777C)
 private val GlyphBottom = Color(0xFF39393C)
 
+/**
+ * Focus for a page's first row, or the one it's coming back to, taken once [list] has laid out its rows. A lazy
+ * list composes them only as it's measured, which comes after this starts, and some pages' rows arrive later still.
+ */
 @Composable
-private fun rememberInitialFocus(): FocusRequester {
+private fun rememberInitialFocus(list: LazyListState): FocusRequester {
     val requester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
         requester.tryRequestFocus()
     }
     return requester
@@ -322,8 +329,10 @@ private class SettingsRows(val focusRow: String?, val glyph: Int, val onVisual: 
 /** A page of [SettingsRow]s, with focus starting on the first unless it's coming back to one. */
 @Composable
 private fun RowsPage(content: LazyListScope.(FocusRequester) -> Unit) {
-    val initial = rememberInitialFocus()
+    val list = rememberLazyListState()
+    val initial = rememberInitialFocus(list)
     LazyColumn(
+        state = list,
         modifier = Modifier.fillMaxSize(),
         contentPadding = ListPadding,
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -603,9 +612,11 @@ private fun WallpaperPage(settings: LauncherSettings, viewModel: SettingsViewMod
     val presets = GradientPreset.entries.map { Wallpaper.Gradient(it) }
     val images = custom.map { Wallpaper.Image(it.absolutePath) }
     val firstFocusIndex = (presets + images).indexOf(settings.wallpaper).coerceAtLeast(0)
-    val first = rememberInitialFocus()
+    val list = rememberLazyListState()
+    val first = rememberInitialFocus(list)
 
     LazyColumn(
+        state = list,
         modifier = Modifier.fillMaxSize(),
         contentPadding = ListPadding,
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -671,7 +682,8 @@ private fun SwatchGrid(
 private fun HiddenAppsPage(viewModel: SettingsViewModel) {
     val context = LocalContext.current
     val hidden by viewModel.hiddenApps.collectAsStateWithLifecycle()
-    val first = rememberInitialFocus()
+    val list = rememberLazyListState()
+    val first = rememberInitialFocus(list)
 
     if (hidden.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
@@ -680,6 +692,7 @@ private fun HiddenAppsPage(viewModel: SettingsViewModel) {
         return
     }
     LazyColumn(
+        state = list,
         modifier = Modifier.fillMaxSize(),
         contentPadding = ListPadding,
         verticalArrangement = Arrangement.spacedBy(2.dp),
