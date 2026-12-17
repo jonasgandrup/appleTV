@@ -2,7 +2,6 @@ package app.lumen.feature.home
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color as AndroidColor
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
@@ -43,6 +42,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.ShelfArt
 import app.lumen.core.apps.UpNextItem
@@ -60,6 +61,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import android.graphics.Color as AndroidColor
 
 /**
  * What sits on the stage above the dock: the focused app's row of programs, as tvOS's Top Shelf
@@ -227,7 +229,7 @@ private fun bakeBackdrop(preset: GradientPreset?, source: Bitmap?, wash: Bitmap?
     val bitmap = source?.let(::stageBlur)
         ?: wash
         ?: preset?.let(::renderGradient)
-        ?: Bitmap.createBitmap(PHOTO_OVERLAY_WIDTH, PHOTO_OVERLAY_HEIGHT, Bitmap.Config.ARGB_8888)
+        ?: createBitmap(PHOTO_OVERLAY_WIDTH, PHOTO_OVERLAY_HEIGHT)
     val canvas = Canvas(bitmap)
     val width = bitmap.width.toFloat()
     val height = bitmap.height.toFloat()
@@ -263,7 +265,7 @@ private fun accentWash(accent: Int): Bitmap? {
     AndroidColor.colorToHSV(accent, hsv)
     if (hsv[1] < ACCENT_MIN_SATURATION) return null
     fun shade(saturation: Float, value: Float) = AndroidColor.HSVToColor(floatArrayOf(hsv[0], hsv[1] * saturation, value))
-    val wash = Bitmap.createBitmap(STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT, Bitmap.Config.ARGB_8888)
+    val wash = createBitmap(STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT)
     val paint = Paint().apply {
         isDither = true
         shader = LinearGradient(
@@ -279,7 +281,7 @@ private fun accentWash(accent: Int): Bitmap? {
 
 /** Bright and nearly colorless overall. A dark tile blurs to a dark stage, which is fine as it is. */
 private fun isWashedOut(art: Bitmap): Boolean {
-    val small = Bitmap.createScaledBitmap(art, WASH_SAMPLE_WIDTH, WASH_SAMPLE_HEIGHT, true)
+    val small = art.scale(WASH_SAMPLE_WIDTH, WASH_SAMPLE_HEIGHT)
     val pixels = IntArray(WASH_SAMPLE_WIDTH * WASH_SAMPLE_HEIGHT).also { small.getPixels(it, 0, WASH_SAMPLE_WIDTH, 0, 0, WASH_SAMPLE_WIDTH, WASH_SAMPLE_HEIGHT) }
     val hsv = FloatArray(3)
     var saturation = 0f
@@ -306,7 +308,7 @@ private const val ACCENT_MIN_SATURATION = 0.45f
  * smooth. Blocking.
  */
 private fun stageBlur(source: Bitmap): Bitmap {
-    val soft = Bitmap.createScaledBitmap(source, STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT, true).blurred(STAGE_BLUR_RADIUS)
+    val soft = source.scale(STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT).blurred(STAGE_BLUR_RADIUS)
     val pixels = IntArray(STAGE_BLUR_WIDTH * STAGE_BLUR_HEIGHT).also { soft.getPixels(it, 0, STAGE_BLUR_WIDTH, 0, 0, STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT) }
     val luminance = pixels.sumOf { (0.2126 * (it shr 16 and 0xFF) + 0.7152 * (it shr 8 and 0xFF) + 0.0722 * (it and 0xFF)) / 255.0 } / pixels.size
     val gain = (STAGE_LUMINANCE / luminance.toFloat().coerceAtLeast(0.01f)).coerceIn(STAGE_MIN_GAIN, STAGE_MAX_GAIN)
@@ -314,7 +316,7 @@ private fun stageBlur(source: Bitmap): Bitmap {
         setSaturation(STAGE_SATURATION)
         postConcat(ColorMatrix().apply { setScale(gain, gain, gain, 1f) })
     }
-    val out = Bitmap.createBitmap(STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT, Bitmap.Config.ARGB_8888)
+    val out = createBitmap(STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT)
     Canvas(out).drawBitmap(soft, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
     return out
 }

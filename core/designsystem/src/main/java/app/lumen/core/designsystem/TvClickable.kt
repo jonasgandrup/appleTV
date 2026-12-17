@@ -16,6 +16,7 @@ import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 
 /**
  * Makes an element focusable and selectable with the remote's center button.
@@ -47,6 +48,11 @@ private data class TvClickableElement(
         node.onLongClick = onLongClick
         node.onPressedChange = onPressedChange
         node.onClick = onClick
+    }
+
+    // Only its name: the callbacks it holds say nothing in the layout inspector.
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tvClickable"
     }
 }
 

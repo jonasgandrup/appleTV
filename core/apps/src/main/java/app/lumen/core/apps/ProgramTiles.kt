@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import androidx.core.graphics.scale
 
 /**
  * The tile for [program] in [packageName]'s row, or in Continue Watching: its [art] decoded, with the
@@ -19,7 +20,7 @@ internal fun programTile(packageName: String, program: Program, art: ByteArray, 
         decodeArt(art, THUMB_WIDTH, THUMB_HEIGHT, upscale = true, minWidth = MIN_THUMB_WIDTH)
     } ?: return null
     program.progress?.let { drawProgress(thumbnail, it) }
-    val glow = Bitmap.createScaledBitmap(thumbnail, GLOW_WIDTH, GLOW_HEIGHT, true)
+    val glow = thumbnail.scale(GLOW_WIDTH, GLOW_HEIGHT)
     return UpNextItem(packageName, title, thumbnail.onGraphicsChip(), glow, program.detail, program.badge, program.intentUri, program.place, program.key)
 }
 

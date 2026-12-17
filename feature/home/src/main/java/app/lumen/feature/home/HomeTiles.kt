@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import app.lumen.core.designsystem.tryRequestFocus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -66,6 +67,10 @@ internal fun Modifier.homeTile(tiles: HomeTiles, spot: TileSpot): Modifier =
 private data class HomeTileElement(val tiles: HomeTiles, val spot: TileSpot) : ModifierNodeElement<HomeTileNode>() {
     override fun create() = HomeTileNode(tiles, spot)
     override fun update(node: HomeTileNode) = node.update(tiles, spot)
+    override fun InspectorInfo.inspectableProperties() {
+        name = "homeTile"
+        properties["spot"] = spot
+    }
 }
 
 /** Attached once the tile is in the layout, when a focus request can reach it, and detached as it leaves. */

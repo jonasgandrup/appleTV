@@ -290,11 +290,15 @@ class DeviceStatus(context: Context) {
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkStatus.Kind.Ethernet
             else -> NetworkStatus.Kind.Other
         }
-        val signal = if (kind == NetworkStatus.Kind.WiFi && Build.VERSION.SDK_INT >= 29) capabilities?.signalStrength else null
+        val signal = if (kind == NetworkStatus.Kind.WiFi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            capabilities?.signalStrength?.takeIf { it != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED }
+        } else {
+            null
+        }
         return NetworkStatus(
             kind = kind,
             hasInternet = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
-            signalBars = signal?.takeIf { it != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED }?.let {
+            signalBars = signal?.let {
                 when {
                     it >= -55 -> 4
                     it >= -66 -> 3

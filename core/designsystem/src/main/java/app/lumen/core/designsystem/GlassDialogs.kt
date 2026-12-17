@@ -65,13 +65,14 @@ val LocalOverlayClose = staticCompositionLocalOf<(() -> Unit) -> Unit> { { then 
 /**
  * A sheet of glass floating over the dimmed screen, at [alignment], or beside [anchor] (bounds in
  * the window) when there is one. The screen stays sharp around it, as on tvOS; only the glass
- * frosts it. [content] gets a requester to put on whichever element should take focus first.
+ * frosts it. [modifier] goes on the glass. [content] gets a requester to put on whichever element
+ * should take focus first.
  */
 @Composable
 fun GlassDialog(
     onDismiss: () -> Unit,
     alignment: Alignment,
-    panelModifier: Modifier,
+    modifier: Modifier = Modifier,
     anchor: Rect? = null,
     /** Back's own answer before it closes the dialog, as when it steps back from a submenu; true when taken. */
     onBack: (() -> Boolean)? = null,
@@ -87,7 +88,7 @@ fun GlassDialog(
     ) { frost, first ->
         Column(
             (if (anchor != null) Modifier.beside(anchor) else Modifier)
-                .then(panelModifier)
+                .then(modifier)
                 .liquidGlass(LumenDimens.GlassCorner, tint = if (frost != null) LumenColors.GlassTint else LumenColors.GlassTintOpaque)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

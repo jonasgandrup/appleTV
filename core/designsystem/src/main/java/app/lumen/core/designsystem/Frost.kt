@@ -17,10 +17,12 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalView
-import kotlin.coroutines.resume
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 /**
  * A frosted copy of the current window, for glass that floats over a whole screen. Captured once,
@@ -32,7 +34,7 @@ fun rememberFrostedWindow(): ImageBitmap? {
     val view = LocalView.current
     val image by produceState<ImageBitmap?>(null, view) {
         val window = view.context.findActivity()?.window ?: return@produceState
-        val capture = Bitmap.createBitmap(FROST_WIDTH, FROST_HEIGHT, Bitmap.Config.ARGB_8888)
+        val capture = createBitmap(FROST_WIDTH, FROST_HEIGHT)
         val copied = suspendCancellableCoroutine { continuation ->
             runCatching {
                 PixelCopy.request(
@@ -60,7 +62,7 @@ private const val FROST_RADIUS = 7
 
 /** This image, shrunk and blurred into frost. Blocking. */
 fun Bitmap.frosted(): Bitmap =
-    Bitmap.createScaledBitmap(this, FROST_WIDTH, FROST_HEIGHT, true).blurred(FROST_RADIUS)
+    scale(FROST_WIDTH, FROST_HEIGHT).blurred(FROST_RADIUS)
 
 /**
  * Frost for a whole screen behind tiles, as tvOS's home screen has below the top row: blurred until
@@ -68,8 +70,8 @@ fun Bitmap.frosted(): Bitmap =
  * baked in rather than drawn over it, sparing the GPU a full-screen pass. Blocking.
  */
 fun Bitmap.backgroundFrosted(): Bitmap {
-    val soft = Bitmap.createScaledBitmap(this, BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT, true).blurred(BACKGROUND_FROST_RADIUS)
-    val out = Bitmap.createBitmap(BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT, Bitmap.Config.ARGB_8888)
+    val soft = scale(BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT).blurred(BACKGROUND_FROST_RADIUS)
+    val out = createBitmap(BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT)
     // Bright art is held down further, so white art doesn't leave a grey that white tiles get lost on.
     val pixels = IntArray(BACKGROUND_FROST_WIDTH * BACKGROUND_FROST_HEIGHT).also { soft.getPixels(it, 0, BACKGROUND_FROST_WIDTH, 0, 0, BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT) }
     val luminance = pixels.sumOf { (0.2126 * (it shr 16 and 0xFF) + 0.7152 * (it shr 8 and 0xFF) + 0.0722 * (it and 0xFF)) / 255.0 } / pixels.size

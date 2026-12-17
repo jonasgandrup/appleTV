@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -41,7 +43,7 @@ internal fun decodeArt(bytes: ByteArray, width: Int, height: Int, upscale: Boole
     val outH = (cropH * scale).roundToInt().coerceAtLeast(1)
     val left = (sourceW - cropW) / 2 * s
     val top = (bar + (pictureH - cropH) * 0.2f) * s
-    val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val out = createBitmap(outW, outH)
     Canvas(out).drawBitmap(
         decoded,
         Rect(left.roundToInt(), top.roundToInt(), (left + cropW * s).roundToInt(), (top + cropH * s).roundToInt()),
@@ -60,7 +62,7 @@ internal fun decodeArt(bytes: ByteArray, width: Int, height: Int, upscale: Boole
  */
 private fun letterboxBar(bitmap: Bitmap): Int {
     fun isBlack(y: Int) = (1 until BAR_SAMPLES).all { i ->
-        val c = bitmap.getPixel(bitmap.width * i / BAR_SAMPLES, y)
+        val c = bitmap[bitmap.width * i / BAR_SAMPLES, y]
         maxOf(Color.red(c), Color.green(c), Color.blue(c)) < BAR_MAX_BRIGHTNESS
     }
     val limit = (bitmap.height * BAR_MAX_SHARE).toInt()

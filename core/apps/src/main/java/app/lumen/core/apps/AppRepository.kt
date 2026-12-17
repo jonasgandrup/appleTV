@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.scale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -113,7 +114,7 @@ class AppRepository(context: Context, scope: CoroutineScope) {
 
         /** Saturation-weighted average of the icon, clamped dark enough for white text on top. */
         fun accentColor(icon: Bitmap): Int {
-            val small = Bitmap.createScaledBitmap(icon, SAMPLE, SAMPLE, true)
+            val small = icon.scale(SAMPLE, SAMPLE)
             val pixels = IntArray(SAMPLE * SAMPLE).also { small.getPixels(it, 0, SAMPLE, 0, 0, SAMPLE, SAMPLE) }
             val hsv = FloatArray(3)
             var r = 0.0

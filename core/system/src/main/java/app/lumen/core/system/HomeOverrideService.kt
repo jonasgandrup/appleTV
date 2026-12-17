@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -133,8 +134,9 @@ class HomeOverrideService : AccessibilityService() {
         @Volatile
         private var instance: HomeOverrideService? = null
 
-        /** Puts the TV to sleep; false when the service isn't turned on. */
-        internal fun sleep(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) ?: false
+        /** Puts the TV to sleep; false when the service isn't turned on, or before Android 9, which has no action for it. */
+        internal fun sleep(): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) == true
 
         private const val DEBOUNCE_MS = 750L
         private const val HOME_HOLD_MS = 500L

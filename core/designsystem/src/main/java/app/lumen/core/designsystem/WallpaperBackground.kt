@@ -19,7 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.core.graphics.createBitmap
 import app.lumen.core.wallpaper.GradientPreset
 import app.lumen.core.wallpaper.Wallpaper
 import app.lumen.core.wallpaper.WallpaperLibrary
@@ -58,7 +59,7 @@ fun GradientFill(preset: GradientPreset, modifier: Modifier = Modifier) {
 fun renderGradient(preset: GradientPreset): Bitmap {
     val width = GRADIENT_WIDTH.toFloat()
     val height = GRADIENT_HEIGHT.toFloat()
-    val bitmap = Bitmap.createBitmap(GRADIENT_WIDTH, GRADIENT_HEIGHT, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(GRADIENT_WIDTH, GRADIENT_HEIGHT)
     val canvas = Canvas(bitmap)
     val paint = Paint().apply { isDither = true }
     paint.shader = LinearGradient(0f, 0f, width, height, preset.stops.map { it.toInt() }.toIntArray(), null, Shader.TileMode.CLAMP)
@@ -96,8 +97,7 @@ private const val FROST_DECODE_WIDTH = 480
 /** Decodes a wallpaper file off the main thread, sized for the screen (or [maxWidth]). */
 @Composable
 fun rememberWallpaperImage(path: String, maxWidth: Int? = null): ImageBitmap? {
-    val context = LocalContext.current
-    val width = maxWidth ?: context.resources.displayMetrics.widthPixels
+    val width = maxWidth ?: LocalResources.current.displayMetrics.widthPixels
     val image by produceState<ImageBitmap?>(null, path, width) {
         value = withContext(Dispatchers.IO) { WallpaperLibrary.decode(path, width)?.asImageBitmap() }
     }

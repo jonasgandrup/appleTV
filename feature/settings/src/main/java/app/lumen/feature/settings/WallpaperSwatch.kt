@@ -37,13 +37,13 @@ import app.lumen.core.designsystem.LumenColors
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.LumenText
 import app.lumen.core.designsystem.LumenType
-import app.lumen.core.designsystem.R as DesignR
 import app.lumen.core.designsystem.animatePressableScale
 import app.lumen.core.designsystem.drawGlassRim
 import app.lumen.core.designsystem.rememberWallpaperImage
 import app.lumen.core.designsystem.tvClickable
 import app.lumen.core.wallpaper.Wallpaper
 import java.io.File
+import app.lumen.core.designsystem.R as DesignR
 
 private val SwatchWidth = 140.dp
 private val SwatchHeight = 79.dp

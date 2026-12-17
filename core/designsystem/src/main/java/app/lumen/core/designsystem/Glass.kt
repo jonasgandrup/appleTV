@@ -39,6 +39,7 @@ import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireGraphicsContext
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -101,6 +102,13 @@ private data class LiquidGlassElement(val corner: Dp, val tint: Color, val clear
     override fun create() = LiquidGlassNode(corner, tint, clear)
 
     override fun update(node: LiquidGlassNode) = node.update(corner, tint, clear)
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "liquidGlass"
+        properties["corner"] = corner
+        properties["tint"] = tint
+        properties["clear"] = clear
+    }
 }
 
 /** A modifier node rather than a composed modifier, so glass costs no composition of its own. */

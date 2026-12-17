@@ -10,7 +10,9 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.get
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -27,7 +29,7 @@ import kotlin.math.roundToInt
 internal object TileArt {
 
     fun render(banner: Drawable?, icon: Drawable, accent: Int, width: Int, height: Int): Bitmap {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height)
         val canvas = Canvas(bitmap)
         if (banner != null && isSharp(banner)) {
             drawBanner(canvas, banner, accent)
@@ -119,7 +121,7 @@ internal object TileArt {
         var total = 0
         fun sample(x: Int, y: Int) {
             total++
-            val c = small.getPixel(x, y)
+            val c = small[x, y]
             if (Color.alpha(c) < 200) return
             r += Color.red(c)
             g += Color.green(c)

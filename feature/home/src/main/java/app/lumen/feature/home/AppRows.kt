@@ -2,7 +2,6 @@ package app.lumen.feature.home
 
 import android.app.ActivityOptions
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -19,8 +18,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -46,8 +45,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +56,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.designsystem.AppTile
 import app.lumen.core.designsystem.LumenColors
@@ -263,7 +263,7 @@ private fun FolderTile(folder: HomeItem.Folder, actions: TileActions, lifted: Bo
 
 /** A pane of tinted glass with miniatures of the folder's first apps on it, as on tvOS. */
 private fun folderArt(apps: List<AppInfo>): ImageBitmap {
-    val bitmap = Bitmap.createBitmap(SETTINGS_ART_WIDTH, SETTINGS_ART_HEIGHT, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(SETTINGS_ART_WIDTH, SETTINGS_ART_HEIGHT)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     paint.shader = LinearGradient(0f, 0f, 0f, SETTINGS_ART_HEIGHT.toFloat(), 0x59FFFFFF, 0x1FFFFFFF, Shader.TileMode.CLAMP)
@@ -310,7 +310,7 @@ private fun SettingsTile(onClick: (Rect) -> Unit, modifier: Modifier, tileModifi
 
 /** A dark gear on brushed silver, as tvOS's Settings icon is, at the same size as app tile art. */
 private fun settingsArt(context: Context): ImageBitmap {
-    val bitmap = Bitmap.createBitmap(SETTINGS_ART_WIDTH, SETTINGS_ART_HEIGHT, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(SETTINGS_ART_WIDTH, SETTINGS_ART_HEIGHT)
     val canvas = Canvas(bitmap)
     val paint = Paint().apply {
         shader = LinearGradient(0f, 0f, 0f, SETTINGS_ART_HEIGHT.toFloat(), 0xFFDADADF.toInt(), 0xFF9C9CA3.toInt(), Shader.TileMode.CLAMP)

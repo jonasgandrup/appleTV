@@ -106,12 +106,14 @@ internal fun UpNextRow(
  * episode says so on the tile, as it has no progress to show.
  */
 @Composable
+// Its one modifier goes to the tile inside, where focus lands, as AppTile's tileModifier does, not to the column around it.
+@Suppress("ModifierParameter")
 private fun UpNextTile(
     item: UpNextItem,
     appName: String?,
     onOptions: (UpNextItem, Rect) -> Unit,
     onFocused: (UpNextItem) -> Unit,
-    focusModifier: Modifier,
+    tileModifier: Modifier,
     width: Dp,
     height: Dp,
     focusScale: Float,
@@ -139,7 +141,7 @@ private fun UpNextTile(
             showLabel = false,
             focusScale = focusScale,
             badge = item.badge,
-            tileModifier = focusModifier
+            tileModifier = tileModifier
                 .onFocusChanged {
                     focused = it.isFocused
                     if (it.isFocused) onFocused(item)

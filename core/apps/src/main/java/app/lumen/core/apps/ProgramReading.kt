@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.media.tv.TvContract.PreviewPrograms
 import android.media.tv.TvContract.WatchNextPrograms
 import android.net.Uri
+import androidx.core.net.toUri
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -76,7 +77,7 @@ private fun landscapeArt(c: Cursor): List<Uri> {
     fun art(uriColumn: String, aspectColumn: String): Uri? {
         val uri = c.stringOrNull(uriColumn)?.takeIf { it.isNotBlank() } ?: return null
         val aspect = c.intOrNull(aspectColumn)
-        return Uri.parse(uri).takeIf { aspect == null || aspect in LANDSCAPE_ASPECTS }
+        return uri.toUri().takeIf { aspect == null || aspect in LANDSCAPE_ASPECTS }
     }
     return listOfNotNull(art(POSTER_URI, POSTER_ASPECT), art(THUMBNAIL_URI, THUMBNAIL_ASPECT)).distinct()
 }
