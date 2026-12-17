@@ -41,6 +41,7 @@ kotlin {
 dependencies {
     implementation(project(":core:apps"))
     implementation(project(":core:settings"))
+    implementation(project(":core:wallpaper"))
     implementation(project(":core:system"))
     implementation(project(":core:designsystem"))
     implementation(project(":feature:home"))

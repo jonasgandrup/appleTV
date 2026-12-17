@@ -8,7 +8,8 @@ import app.lumen.core.apps.AppRepository
 import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.designsystem.UiSounds
 import app.lumen.core.settings.SettingsRepository
-import app.lumen.core.settings.WallpaperLibrary
+import app.lumen.core.system.DeviceStatus
+import app.lumen.core.wallpaper.WallpaperLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +38,7 @@ class AppContainer(context: Context) {
     val launcher = AppLauncher(context)
     val topShelf = TopShelfRepository(context)
     val wallpapers = WallpaperLibrary(context)
+    val device = DeviceStatus(context)
     val sounds by lazy { UiSounds(context) }
     private var releaseRows: Job? = null
 

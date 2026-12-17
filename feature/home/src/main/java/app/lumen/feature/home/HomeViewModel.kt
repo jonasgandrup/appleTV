@@ -18,7 +18,8 @@ import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.settings.AppFolder
 import app.lumen.core.settings.LauncherSettings
 import app.lumen.core.settings.SettingsRepository
-import app.lumen.core.settings.WallpaperLibrary
+import app.lumen.core.system.DeviceStatus
+import app.lumen.core.wallpaper.WallpaperLibrary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +64,8 @@ class HomeViewModel(
     private val settings: SettingsRepository,
     private val wallpapers: WallpaperLibrary,
     private val topShelf: TopShelfRepository,
+    /** The device's network, audio and what's playing, for the clock's status icons and Control Center. */
+    val device: DeviceStatus,
 ) : ViewModel() {
 
     val state: StateFlow<HomeUiState> = combine(apps.apps, settings.settings) { list, prefs ->
@@ -240,7 +243,8 @@ class HomeViewModel(
             settings: SettingsRepository,
             wallpapers: WallpaperLibrary,
             topShelf: TopShelfRepository,
+            device: DeviceStatus,
         ): ViewModelProvider.Factory =
-            viewModelFactory { initializer { HomeViewModel(apps, launcher, settings, wallpapers, topShelf) } }
+            viewModelFactory { initializer { HomeViewModel(apps, launcher, settings, wallpapers, topShelf, device) } }
     }
 }

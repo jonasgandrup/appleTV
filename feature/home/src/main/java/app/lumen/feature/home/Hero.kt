@@ -53,8 +53,8 @@ import app.lumen.core.designsystem.WallpaperBackground
 import app.lumen.core.designsystem.backgroundFrosted
 import app.lumen.core.designsystem.blurred
 import app.lumen.core.designsystem.renderGradient
-import app.lumen.core.settings.GradientPreset
-import app.lumen.core.settings.Wallpaper
+import app.lumen.core.wallpaper.GradientPreset
+import app.lumen.core.wallpaper.Wallpaper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first

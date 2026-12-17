@@ -10,14 +10,12 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import app.lumen.core.settings.Wallpaper.Companion.encode
+import app.lumen.core.wallpaper.Wallpaper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.IOException
 
 // Top-level delegate: one DataStore per process, shared by the activity and the accessibility service.
@@ -110,7 +108,7 @@ class SettingsRepository(context: Context) {
             folders = this[Keys.Folders].decodeFolders(),
             profileName = this[Keys.ProfileName].orEmpty(),
             hidden = this[Keys.Hidden].orEmpty(),
-            wallpaper = Wallpaper.decode(this[Keys.Wallpaper]),
+            wallpaper = this[Keys.Wallpaper].decodeWallpaper(),
             ambientBackdrop = this[Keys.AmbientBackdrop] ?: defaults.ambientBackdrop,
             showClock = this[Keys.ShowClock] ?: defaults.showClock,
             showPhoneApps = this[Keys.ShowPhoneApps] ?: defaults.showPhoneApps,
@@ -133,46 +131,5 @@ class SettingsRepository(context: Context) {
         val ShowPhoneApps = booleanPreferencesKey("show_phone_apps")
         val HomeOverride = booleanPreferencesKey("home_override")
         val NavigationSounds = booleanPreferencesKey("navigation_sounds")
-    }
-
-    private companion object {
-        const val MAX_REMOVED_PROGRAMS = 200
-
-        // Package names never contain newlines, so a newline-joined string keeps order cheaply.
-        fun String?.decodeList(): List<String> = this?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
-        fun List<String>.encodeList(): String = joinToString("\n")
-
-        // Newest last, so the oldest are the ones dropped once there are too many to be worth keeping.
-        fun Map<String, String>.encodeRemoved(): String = JSONObject().also { json ->
-            entries.toList().takeLast(MAX_REMOVED_PROGRAMS).forEach { (key, place) -> json.put(key, place) }
-        }.toString()
-
-        fun String?.decodeRemoved(): Map<String, String> {
-            if (this == null) return emptyMap()
-            val json = runCatching { JSONObject(this) }.getOrNull() ?: return emptyMap()
-            return buildMap { json.keys().forEach { key -> put(key, json.getString(key)) } }
-        }
-
-        // JSON, since a folder's name can hold any character.
-        fun List<AppFolder>.encodeFolders(): String = JSONArray().also { array ->
-            forEach { folder ->
-                array.put(
-                    JSONObject()
-                        .put("id", folder.id)
-                        .put("name", folder.name)
-                        .put("apps", JSONArray(folder.apps)),
-                )
-            }
-        }.toString()
-
-        fun String?.decodeFolders(): List<AppFolder> {
-            if (this == null) return emptyList()
-            val array = runCatching { JSONArray(this) }.getOrNull() ?: return emptyList()
-            return List(array.length()) { i ->
-                val folder = array.getJSONObject(i)
-                val apps = folder.getJSONArray("apps")
-                AppFolder(folder.getString("id"), folder.getString("name"), List(apps.length()) { apps.getString(it) })
-            }
-        }
     }
 }

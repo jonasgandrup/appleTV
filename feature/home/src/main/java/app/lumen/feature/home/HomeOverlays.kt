@@ -1,7 +1,6 @@
 package app.lumen.feature.home
 
 import androidx.compose.runtime.getValue
-import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
@@ -34,8 +33,7 @@ internal class DeviceSnapshot(
 )
 
 @Composable
-internal fun rememberDeviceSnapshot(context: Context): DeviceSnapshot {
-    val device = remember { DeviceStatus(context) }
+internal fun rememberDeviceSnapshot(device: DeviceStatus): DeviceSnapshot {
     val network by device.network.collectAsStateWithLifecycle(null)
     val headphones by device.headphones.collectAsStateWithLifecycle(null)
     val nowPlaying by device.nowPlaying.collectAsStateWithLifecycle(null)

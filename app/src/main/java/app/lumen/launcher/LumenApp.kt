@@ -97,7 +97,7 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
             saved.SaveableStateProvider(target.name) {
                 when (target) {
                     Destination.Home -> HomeScreen(
-                        viewModel = viewModel(factory = HomeViewModel.factory(container.apps, container.launcher, container.settings, container.wallpapers, container.topShelf)),
+                        viewModel = viewModel(factory = HomeViewModel.factory(container.apps, container.launcher, container.settings, container.wallpapers, container.topShelf, container.device)),
                         homePresses = homeScreenPresses,
                         controlCenterRequests = controlCenterRequests,
                         onOpenSettings = { tile ->

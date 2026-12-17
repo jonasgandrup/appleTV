@@ -22,6 +22,7 @@ include(
     ":core:apps",
     ":core:settings",
     ":core:system",
+    ":core:wallpaper",
     ":feature:home",
     ":feature:settings",
 )

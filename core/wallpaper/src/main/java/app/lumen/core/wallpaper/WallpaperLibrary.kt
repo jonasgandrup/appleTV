@@ -1,4 +1,4 @@
-package app.lumen.core.settings
+package app.lumen.core.wallpaper
 
 import android.content.Context
 import android.graphics.Bitmap

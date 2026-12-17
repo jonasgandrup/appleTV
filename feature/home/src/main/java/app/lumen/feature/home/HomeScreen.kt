@@ -53,7 +53,7 @@ import app.lumen.core.designsystem.LumenText
 import app.lumen.core.designsystem.LumenType
 import app.lumen.core.designsystem.liquidGlass
 import app.lumen.core.designsystem.rememberFrostedWallpaper
-import app.lumen.core.settings.Wallpaper
+import app.lumen.core.wallpaper.Wallpaper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.drop
@@ -90,7 +90,7 @@ fun HomeScreen(
     val sounds = LocalUiSounds.current
     val ui = rememberHomeScreenState()
     val editor = ui.editor
-    val device = rememberDeviceSnapshot(context)
+    val device = rememberDeviceSnapshot(viewModel.device)
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
     val profilePicture by produceState<ImageBitmap?>(null) { value = viewModel.profilePicture()?.asImageBitmap() }
 

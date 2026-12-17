@@ -82,12 +82,12 @@ import app.lumen.core.designsystem.TextEntryDialog
 import app.lumen.core.designsystem.WallpaperBackground
 import app.lumen.core.designsystem.drawGlassRim
 import app.lumen.core.designsystem.rememberFrostedWallpaper
-import app.lumen.core.settings.GradientPreset
 import app.lumen.core.settings.LauncherSettings
-import app.lumen.core.settings.Wallpaper
 import app.lumen.core.system.DeviceStatus
 import app.lumen.core.system.HomeOverride
 import app.lumen.core.system.SystemActions
+import app.lumen.core.wallpaper.GradientPreset
+import app.lumen.core.wallpaper.Wallpaper
 
 /** Where a page sits in the tree, what it's for, and the picture beside its list. */
 private enum class SettingsPage(val title: String, val parent: SettingsPage?, @DrawableRes val glyph: Int, val description: String) {

@@ -10,8 +10,8 @@ import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.AppRepository
 import app.lumen.core.settings.LauncherSettings
 import app.lumen.core.settings.SettingsRepository
-import app.lumen.core.settings.Wallpaper
-import app.lumen.core.settings.WallpaperLibrary
+import app.lumen.core.wallpaper.Wallpaper
+import app.lumen.core.wallpaper.WallpaperLibrary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow

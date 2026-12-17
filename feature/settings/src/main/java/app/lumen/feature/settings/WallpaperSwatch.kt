@@ -42,7 +42,7 @@ import app.lumen.core.designsystem.animatePressableScale
 import app.lumen.core.designsystem.drawGlassRim
 import app.lumen.core.designsystem.rememberWallpaperImage
 import app.lumen.core.designsystem.tvClickable
-import app.lumen.core.settings.Wallpaper
+import app.lumen.core.wallpaper.Wallpaper
 import java.io.File
 
 private val SwatchWidth = 140.dp

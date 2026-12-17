@@ -20,9 +20,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import app.lumen.core.settings.GradientPreset
-import app.lumen.core.settings.Wallpaper
-import app.lumen.core.settings.WallpaperLibrary
+import app.lumen.core.wallpaper.GradientPreset
+import app.lumen.core.wallpaper.Wallpaper
+import app.lumen.core.wallpaper.WallpaperLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

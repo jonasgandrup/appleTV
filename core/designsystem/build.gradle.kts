@@ -22,7 +22,7 @@ kotlin {
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.bundles.compose)
-    implementation(project(":core:settings"))
+    api(project(":core:wallpaper"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
 }
