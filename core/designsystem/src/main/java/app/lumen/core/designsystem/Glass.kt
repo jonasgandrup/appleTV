@@ -1,30 +1,15 @@
 package app.lumen.core.designsystem
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.graphics.Bitmap
 import android.graphics.BitmapShader
-import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.view.PixelCopy
-import androidx.annotation.RequiresApi
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -34,14 +19,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
@@ -52,21 +40,12 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.findRootCoordinates
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /*
  * Liquid glass, tuned for the Chromecast's GPU: a live blur is too heavy while tiles animate, so
@@ -329,94 +308,6 @@ private inline fun DrawScope.withSize(size: Size, crossinline block: DrawScope.(
     }
 }
 
-/**
- * Frost bent the way a thick sheet of glass bends light: near the edge each pixel looks further
- * outward, in one smooth curve, and catches a little light. Past the bend the frost is drawn as it is.
- *
- * One shader serves all the glass on screen, since compiling one for each would make Control Center
- * stumble as it opens. That's safe to reuse between draws: a recorded draw keeps its own copy of the values.
- */
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private object GlassLens {
-    private val bentFrost = RuntimeShader(BENT_FROST_SHADER)
-    private val bentFrostBrush = ShaderBrush(bentFrost)
-    private val light = RuntimeShader(EDGE_LIGHT_SHADER)
-    private val lightBrush = ShaderBrush(light)
-    private val frosts = HashMap<Pair<ImageBitmap, IntSize>, BitmapShader>()
-
-    fun bent(image: ImageBitmap, window: IntSize, origin: Offset, size: Size, radius: Float, bend: Float): ShaderBrush {
-        // Few are in use at once. Cleared rather than kept, so replaced artwork doesn't stay in memory.
-        if (frosts.size >= MAX_FROSTS) frosts.keys.retainAll { it.first === image }
-        val frost = frosts.getOrPut(image to window) {
-            BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                // Inside a shader, the paint's own filtering doesn't reach it.
-                filterMode = BitmapShader.FILTER_MODE_LINEAR
-                setLocalMatrix(Matrix().apply { setScale(window.width.toFloat() / image.width, window.height.toFloat() / image.height) })
-            }
-        }
-        bentFrost.setInputShader("frost", frost)
-        bentFrost.setFloatUniform("origin", origin.x, origin.y)
-        bentFrost.setShape(size, radius, bend)
-        return bentFrostBrush
-    }
-
-    fun edgeLight(size: Size, radius: Float, bend: Float): ShaderBrush {
-        light.setShape(size, radius, bend)
-        return lightBrush
-    }
-
-    private fun RuntimeShader.setShape(size: Size, radius: Float, bend: Float) {
-        setFloatUniform("size", size.width, size.height)
-        setFloatUniform("radius", radius)
-        setFloatUniform("bend", bend)
-    }
-}
-
-private const val MAX_FROSTS = 4
-
-private const val GLASS_EDGE_SHADER = """
-uniform float2 size;
-uniform float radius;
-uniform float bend;
-
-// How near the edge this is, from 0 inside the bend to 1 at the edge, and which way is out.
-float edgeAt(float2 coord, out float2 outward) {
-    float2 p = coord - size * 0.5;
-    float2 q = abs(p) - size * 0.5 + radius;
-    float2 corner = max(q, 0.0);
-    outward = corner.x + corner.y > 0.0 ? normalize(corner) * sign(p) : float2(0.0);
-    float depth = radius - length(corner) - min(max(q.x, q.y), 0.0);
-    return 1.0 - clamp(depth / bend, 0.0, 1.0);
-}
-
-// Brightest where the light lands at the top left.
-float lightAt(float edge, float2 outward) {
-    return edge * edge * (0.05 + 0.09 * max(dot(outward, float2(-0.5, -0.85)), 0.0));
-}
-"""
-
-private const val BENT_FROST_SHADER = GLASS_EDGE_SHADER + """
-uniform shader frost;
-uniform float2 origin;
-
-half4 main(float2 coord) {
-    float2 outward;
-    float edge = edgeAt(coord, outward);
-    float3 color = frost.eval(coord + origin + outward * edge * edge * edge * bend * 1.45).rgb + lightAt(edge, outward);
-    // Dithered, so a slow fade in a dark picture can't show as steps.
-    color += (fract(52.9829189 * fract(dot(coord, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
-    return half4(half3(color), 1.0);
-}
-"""
-
-private const val EDGE_LIGHT_SHADER = GLASS_EDGE_SHADER + """
-half4 main(float2 coord) {
-    float2 outward;
-    float edge = edgeAt(coord, outward);
-    return half4(half(lightAt(edge, outward)));
-}
-"""
-
 private val LENS_BEND = 18.dp
 private const val LENS_MAX_SHARE = 0.3f
 private const val GLASS_DIM = 0.2f
@@ -469,126 +360,3 @@ private fun DrawScope.drawGlassShadow(radius: Float) {
 private const val SHADOW_RINGS = 5
 private val SHADOW_STEP = 3.dp
 private const val SHADOW_ALPHA = 0.09f
-
-/**
- * A frosted copy of the current window, for glass that floats over a whole screen. Captured once,
- * so call it from the window underneath the glass rather than from inside a dialog. Null until the
- * capture is ready, and stays null if the window can't be captured.
- */
-@Composable
-fun rememberFrostedWindow(): ImageBitmap? {
-    val view = LocalView.current
-    val image by produceState<ImageBitmap?>(null, view) {
-        val window = view.context.findActivity()?.window ?: return@produceState
-        val capture = Bitmap.createBitmap(FROST_WIDTH, FROST_HEIGHT, Bitmap.Config.ARGB_8888)
-        val copied = suspendCancellableCoroutine { continuation ->
-            runCatching {
-                PixelCopy.request(
-                    window,
-                    capture,
-                    { result -> continuation.resume(result == PixelCopy.SUCCESS) },
-                    Handler(Looper.getMainLooper()),
-                )
-            }.onFailure { continuation.resume(false) }
-        }
-        if (copied) value = withContext(Dispatchers.Default) { capture.frosted().asImageBitmap() }
-    }
-    return image
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
-private const val FROST_WIDTH = 192
-private const val FROST_HEIGHT = 108
-private const val FROST_RADIUS = 7
-
-/** This image, shrunk and blurred into frost. Blocking. */
-fun Bitmap.frosted(): Bitmap =
-    Bitmap.createScaledBitmap(this, FROST_WIDTH, FROST_HEIGHT, true).blurred(FROST_RADIUS)
-
-/**
- * Frost for a whole screen behind tiles, as tvOS's home screen has below the top row: blurred until
- * no shape can be made out, richer in color and darker, so tiles stand out on it. All of that is
- * baked in rather than drawn over it, sparing the GPU a full-screen pass. Blocking.
- */
-fun Bitmap.backgroundFrosted(): Bitmap {
-    val soft = Bitmap.createScaledBitmap(this, BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT, true).blurred(BACKGROUND_FROST_RADIUS)
-    val out = Bitmap.createBitmap(BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT, Bitmap.Config.ARGB_8888)
-    // Bright art is held down further, so white art doesn't leave a grey that white tiles get lost on.
-    val pixels = IntArray(BACKGROUND_FROST_WIDTH * BACKGROUND_FROST_HEIGHT).also { soft.getPixels(it, 0, BACKGROUND_FROST_WIDTH, 0, 0, BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT) }
-    val luminance = pixels.sumOf { (0.2126 * (it shr 16 and 0xFF) + 0.7152 * (it shr 8 and 0xFF) + 0.0722 * (it and 0xFF)) / 255.0 } / pixels.size
-    val brightness = minOf(BACKGROUND_FROST_BRIGHTNESS, BACKGROUND_FROST_MAX_LUMINANCE / luminance.toFloat().coerceAtLeast(0.01f))
-    val matrix = ColorMatrix().apply {
-        setSaturation(BACKGROUND_FROST_SATURATION)
-        postConcat(ColorMatrix().apply { setScale(brightness, brightness, brightness, 1f) })
-    }
-    Canvas(out).drawBitmap(soft, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
-    return out
-}
-
-private const val BACKGROUND_FROST_WIDTH = 96
-private const val BACKGROUND_FROST_HEIGHT = 54
-private const val BACKGROUND_FROST_RADIUS = 6
-private const val BACKGROUND_FROST_SATURATION = 1.5f
-private const val BACKGROUND_FROST_BRIGHTNESS = 0.55f
-private const val BACKGROUND_FROST_MAX_LUMINANCE = 0.2f
-
-/**
- * A blurred copy of this bitmap: three box-blur passes, which approximate a Gaussian. Blocking, and
- * meant for small images; everything larger gets scaled down first.
- */
-fun Bitmap.blurred(radius: Int): Bitmap {
-    val pixels = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
-    // Blurred premultiplied, so a transparent pixel's hidden color can't bleed into its neighbors.
-    for (i in pixels.indices) pixels[i] = premultiply(pixels[i])
-    repeat(3) { boxBlur(pixels, width, height, radius) }
-    for (i in pixels.indices) pixels[i] = unpremultiply(pixels[i])
-    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-}
-
-private fun premultiply(c: Int): Int {
-    val a = c ushr 24
-    return (a shl 24) or
-        (((c shr 16 and 0xFF) * a / 255) shl 16) or
-        (((c shr 8 and 0xFF) * a / 255) shl 8) or
-        ((c and 0xFF) * a / 255)
-}
-
-private fun unpremultiply(c: Int): Int {
-    val a = c ushr 24
-    if (a == 0) return 0
-    return (a shl 24) or
-        (((c shr 16 and 0xFF) * 255 / a).coerceAtMost(255) shl 16) or
-        (((c shr 8 and 0xFF) * 255 / a).coerceAtMost(255) shl 8) or
-        ((c and 0xFF) * 255 / a).coerceAtMost(255)
-}
-
-/** One separable box-blur pass, in place. */
-private fun boxBlur(pixels: IntArray, width: Int, height: Int, radius: Int) {
-    val out = IntArray(pixels.size)
-    fun pass(src: IntArray, dst: IntArray, length: Int, lines: Int, step: Int, lineStep: Int) {
-        for (line in 0 until lines) {
-            for (i in 0 until length) {
-                var a = 0
-                var r = 0
-                var g = 0
-                var b = 0
-                for (k in -radius..radius) {
-                    val c = src[line * lineStep + i.plus(k).coerceIn(0, length - 1) * step]
-                    a += c ushr 24
-                    r += (c shr 16) and 0xFF
-                    g += (c shr 8) and 0xFF
-                    b += c and 0xFF
-                }
-                val n = 2 * radius + 1
-                dst[line * lineStep + i * step] = ((a / n) shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
-            }
-        }
-    }
-    pass(pixels, out, width, height, step = 1, lineStep = width)
-    pass(out, pixels, height, width, step = width, lineStep = 1)
-}
