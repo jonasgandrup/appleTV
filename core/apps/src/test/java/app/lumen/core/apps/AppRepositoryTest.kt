@@ -1,9 +1,8 @@
 package app.lumen.core.apps
 
+import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.content.pm.ApplicationInfo
-import android.content.pm.ResolveInfo
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
@@ -87,7 +86,7 @@ class AppRepositoryTest {
         install(tv = true, "com.example.video", "Video")
         val repository = AppRepository(context, scope)
         repository.loaded()
-        uninstall(tv = true, "com.example.video")
+        uninstall("com.example.video")
         install(tv = true, "com.example.video", "Video Plus")
         announce(Intent.ACTION_PACKAGE_CHANGED, "com.example.video")
         assertEquals("Video Plus", repository.loaded { it.single().label != "Video" }.single().label)
@@ -99,7 +98,7 @@ class AppRepositoryTest {
         install(tv = true, "com.example.bravo", "Bravo")
         val repository = AppRepository(context, scope)
         repository.loaded()
-        uninstall(tv = true, "com.example.alpha")
+        uninstall("com.example.alpha")
         announce(Intent.ACTION_PACKAGE_REMOVED, "com.example.alpha")
         assertEquals(listOf("Bravo"), repository.loaded { it.size == 1 }.map { it.label })
     }
@@ -109,22 +108,17 @@ class AppRepositoryTest {
         withTimeout(5_000) { apps.first { it != null && until(it) }!! }
     }
 
+    /** Gives [packageName] an activity the home screen can open: a TV one, or one for phones. */
     private fun install(tv: Boolean, packageName: String, label: String, activity: String = "Main") {
-        val info = ResolveInfo().apply {
-            activityInfo = ActivityInfo().apply {
-                this.packageName = packageName
-                name = "$packageName.$activity"
-                applicationInfo = ApplicationInfo().apply { this.packageName = packageName }
-            }
-            nonLocalizedLabel = label
-        }
-        packages.addResolveInfoForIntent(launcherIntent(tv), info)
+        val component = ComponentName(packageName, "$packageName.$activity")
+        packages.addActivityIfNotPresent(component).nonLocalizedLabel = label
+        val category = if (tv) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER
+        packages.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(category) })
     }
 
-    private fun uninstall(tv: Boolean, packageName: String) = packages.removeResolveInfosForIntent(launcherIntent(tv), packageName)
-
-    private fun launcherIntent(tv: Boolean) =
-        Intent(Intent.ACTION_MAIN).addCategory(if (tv) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)
+    private fun uninstall(packageName: String, activity: String = "Main") {
+        packages.removeActivity(ComponentName(packageName, "$packageName.$activity"))
+    }
 
     /** What Android tells every app when a package changes, delivered. */
     private fun announce(action: String, packageName: String) {
