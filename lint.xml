@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Applies to every module: lint looks for this file in each module's folder and the folders above it. -->
+<lint>
+    <!--
+        Misreads produceState's overloads that take keys: every call it flags does assign `value`.
+        Try turning it back on after updating Compose.
+    -->
+    <issue id="ProduceStateDoesNotAssignValue" severity="ignore" />
+</lint>
