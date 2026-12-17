@@ -36,9 +36,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.ShelfArt
@@ -94,16 +94,14 @@ fun HomeScreen(
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
     val profilePicture by produceState<ImageBitmap?>(null) { value = viewModel.profilePicture()?.asImageBitmap() }
 
-    // The hero follows focus, falling back to the first pinned app (and dropping apps that were
-    // hidden or uninstalled since they were focused).
-    val hero = remember {
-        derivedStateOf {
-            ui.focusedApp.value?.let { f -> state.allApps.find { it.packageName == f.packageName } }
-                ?: state.favorites.firstOrNull()
-                ?: state.allApps.firstOrNull()
-        }
+    // Programs are read only while the home screen is in front: Settings over it, or another app, stops that.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onScreen(true)
+        onPauseOrDispose { viewModel.onScreen(false) }
     }
-    val shelfArt = rememberShelfArt(hero, state.settings.ambientBackdrop, state.settings.removedPrograms, viewModel)
+    // Held as State and read only by the stage, so moving along the dock recomposes the stage rather than the whole screen.
+    val hero = viewModel.hero.collectAsStateWithLifecycle()
+    val shelfArt = viewModel.shelfArt.collectAsStateWithLifecycle()
     // The focused app's own art, once it has arrived; the last app's stays out of it until then.
     val heroArt = remember { derivedStateOf { shelfArt.value?.takeIf { it.packageName == hero.value?.packageName } } }
     // An app with only thumbnails lights the stage with the one in focus, or else its first.
@@ -136,8 +134,8 @@ fun HomeScreen(
             onLaunch = viewModel::launch,
             onOptions = { app, bounds -> ui.optionsFor = app to bounds },
             onFocused = {
-                ui.focusedApp.value = it
-                viewModel.lastFocusKey = it.packageName
+                ui.dockApp = it.packageName
+                viewModel.onDockFocused(it)
             },
             focusFor = ui::focusFor,
         )
@@ -171,8 +169,6 @@ fun HomeScreen(
         viewModel.saveArrangement(newDock, newGrid)
     }
 
-    ContinueWatchingRefresh(viewModel, state.allApps, state.settings.removedPrograms)
-    ShelfPrefetch(viewModel, state.favorites, enabled = state.settings.ambientBackdrop)
     HomeFocusEffects(
         ui = ui,
         state = state,

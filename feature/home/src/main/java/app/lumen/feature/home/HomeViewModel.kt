@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -64,14 +65,7 @@ class HomeViewModel(
     private val topShelf: TopShelfRepository,
 ) : ViewModel() {
 
-    private var removedProgramsLoaded = false
-
     val state: StateFlow<HomeUiState> = combine(apps.apps, settings.settings) { list, prefs ->
-        // Only the first time: from then on the repository is ahead of what's been saved.
-        if (!removedProgramsLoaded) {
-            removedProgramsLoaded = true
-            topShelf.removedPrograms = prefs.removedPrograms
-        }
         // Wait for first-run seeding too, so initial focus lands on the Top Shelf, not the grid.
         if (list == null || !prefs.favoritesInitialized) return@combine HomeUiState(loading = true, settings = prefs)
         val visible = list.filter {
@@ -94,8 +88,57 @@ class HomeViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
+    /** The top-row app focus was last on. */
+    private val dockFocus = MutableStateFlow<String?>(null)
+
+    /**
+     * The app the stage belongs to: the one focused in the top row, or the first there until focus gets to
+     * it, and the next in line if the focused one is hidden or uninstalled.
+     */
+    val hero: StateFlow<AppInfo?> = combine(dockFocus, state) { focused, current ->
+        current.allApps.find { it.packageName == focused } ?: current.favorites.firstOrNull() ?: current.allApps.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Whether the home screen is in front, as it tells [onScreen]. */
+    private val shown = MutableStateFlow(false)
+    /** Whether the programs the user removed are known, so no read shows one of them. */
+    private val removalsKnown = MutableStateFlow(false)
+
+    private val rows = ProgramRows(
+        source = topShelf,
+        scope = viewModelScope,
+        // Only an app the stage takes its colors from has its row shown above the top row.
+        stageApp = combine(hero, state) { app, current -> app?.packageName?.takeIf { current.settings.ambientBackdrop } },
+        readAhead = state.map { current ->
+            if (current.settings.ambientBackdrop) current.favorites.map(AppInfo::packageName) else emptyList()
+        },
+        watchNextApps = state.map { current -> current.allApps.filter(AppInfo::isTvApp).map(AppInfo::packageName) },
+        onScreen = combine(shown, removalsKnown) { isShown, known -> isShown && known },
+    )
+
+    /** The stage's row of programs; check its package against [hero] before showing it. See [ProgramRows.shelfArt]. */
+    val shelfArt: StateFlow<ShelfArt?> get() = rows.shelfArt
+
+    /** What the user is in the middle of across all their apps, most recently watched first. */
+    val continueWatching: StateFlow<List<UpNextItem>> get() = rows.continueWatching
+
     init {
         seedFavorites()
+        viewModelScope.launch {
+            topShelf.removedPrograms = settings.removedPrograms()
+            removalsKnown.value = true
+        }
+    }
+
+    /** The home screen is in front, or no longer is: programs are read only while it is. */
+    fun onScreen(isShown: Boolean) {
+        shown.value = isShown
+    }
+
+    /** Focus arrived on [app] in the top row, so the stage turns to it. */
+    fun onDockFocused(app: AppInfo) {
+        dockFocus.value = app.packageName
+        lastFocusKey = app.packageName
     }
 
     fun launch(app: AppInfo, options: Bundle? = null) {
@@ -104,34 +147,10 @@ class HomeViewModel(
 
     suspend fun profilePicture(): Bitmap? = wallpapers.profilePicture()
 
-    /** Artwork the app publishes to its TV channels, for the stage; null when it has none. */
-    suspend fun shelfArt(app: AppInfo): ShelfArt? = topShelf.load(app.packageName)
-    fun cachedShelfArt(app: AppInfo): ShelfArt? = topShelf.peek(app.packageName)
-    suspend fun refreshShelfArt(app: AppInfo): ShelfArt? = topShelf.refresh(app.packageName)
-    fun shelfArtIncomplete(app: AppInfo): Boolean = topShelf.isIncomplete(app.packageName)
-    fun expireShelfArt() = topShelf.expireAll()
-
-    /** Moves when an app changes its Watch Next, as the TV provider tells it: when Continue Watching may have changed. */
-    val watchNextChanges: StateFlow<Int> get() = topShelf.watchNextChanges
-    /** Moves when an app changes anything it publishes: when an app's own row may have changed. */
-    val programChanges: StateFlow<Int> get() = topShelf.programChanges
-    /** Whether those can be relied on alone; see [TopShelfRepository.trustsChanges]. */
-    val trustsProgramChanges: Boolean get() = topShelf.trustsChanges
-    /** Whether programs can be read at all; a read without this found nothing and should be done again. */
-    val canReadPrograms: Boolean get() = topShelf.hasPermission
-
-    private val continuing = MutableStateFlow<List<UpNextItem>>(emptyList())
-    /** What the user is in the middle of across all their apps, most recently watched first. */
-    val continueWatching: StateFlow<List<UpNextItem>> = continuing
-
-    suspend fun refreshContinueWatching(packageNames: List<String>) {
-        continuing.value = topShelf.continueWatching(packageNames)
-    }
-
     fun setClickSounds(enabled: Boolean) = viewModelScope.launch { settings.setNavigationSounds(enabled) }
 
     fun removeProgram(item: UpNextItem) {
-        continuing.value = topShelf.removeProgram(item)
+        rows.remove(item)
         viewModelScope.launch { settings.setRemovedPrograms(topShelf.removedPrograms) }
     }
 

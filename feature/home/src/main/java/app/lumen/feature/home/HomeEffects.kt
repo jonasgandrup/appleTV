@@ -5,102 +5,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.UpNextItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 
-private const val CONTINUE_RECHECK_MS = 20_000L
-/** Apps write several programs in one go: they're read once, after the last. */
-private const val CHANGE_SETTLE_MS = 1_000L
-/** For a [readWhenTold] whose caller hasn't read anything yet. */
-internal const val NOTHING_READ = -1
-internal const val RESUME_SETTLE_MS = 1_000L
 private const val SETTLE_TIMEOUT_MS = 1_000L
 private const val PENDING_FOCUS_TRIES = 20
 private const val PENDING_FOCUS_RETRY_MS = 50L
 internal const val SETTINGS_FOCUS_KEY = "settings"
-
-/** Reads Continue Watching when an app says its Watch Next changed, and at first. See [readWhenTold]. */
-@Composable
-internal fun ContinueWatchingRefresh(viewModel: HomeViewModel, allApps: List<AppInfo>, removedPrograms: Map<String, String>) {
-    val tvAppPackages = remember(allApps) { allApps.filter { it.isTvApp }.map { it.packageName } }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(tvAppPackages, removedPrograms) {
-        if (tvAppPackages.isEmpty()) return@LaunchedEffect
-        readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsProgramChanges }, CONTINUE_RECHECK_MS) {
-            viewModel.refreshContinueWatching(tvAppPackages)
-            viewModel.canReadPrograms
-        }
-    }
-}
-
-/**
- * Calls [read] when there's something new to read, instead of checking on a timer: as soon as the TV
- * provider says [changes] moved while the home screen is in front, and on coming back only if they
- * moved while it was hidden. A change made while an app has the screen costs nothing until then, and a
- * return with nothing changed reads nothing. [readAt] is what [changes] stood at for the caller's own
- * last read. [read] says whether what it read can stand; if not, as without permission, the next
- * return reads again.
- *
- * Until the provider has been heard from ([trusted]), its word may never come, so coming back reads
- * anyway, and once more after [recheckMs], as apps can take a moment to publish what was just watched.
- */
-internal suspend fun readWhenTold(
-    lifecycle: Lifecycle,
-    changes: StateFlow<Int>,
-    trusted: () -> Boolean,
-    recheckMs: Long,
-    readAt: Int = NOTHING_READ,
-    read: suspend () -> Boolean,
-) {
-    var lastRead = readAt
-    var away = false
-    lifecycle.currentStateFlow
-        .map { it.isAtLeast(Lifecycle.State.RESUMED) }
-        .distinctUntilChanged()
-        .collectLatest { resumed ->
-            if (!resumed) {
-                away = true
-                return@collectLatest
-            }
-            val returned = away
-            away = false
-            // Waking the TV, Google TV's own home can take the screen several times over; work starts
-            // only once Atrium has kept it a moment, rather than again on every return.
-            delay(RESUME_SETTLE_MS)
-            var onScreen = false
-            // Each change cancels whatever the last one started, so a burst of them ends in one read.
-            changes.collectLatest { count ->
-                val told = onScreen
-                onScreen = true
-                val due = lastRead == NOTHING_READ || count != lastRead || (!told && returned && !trusted())
-                if (!due) return@collectLatest
-                if (told) delay(CHANGE_SETTLE_MS)
-                if (read()) lastRead = count
-                // Not yet heard from, the provider may never say when an app publishes late, so look once more.
-                if (!told && !trusted()) {
-                    delay(recheckMs)
-                    read()
-                }
-            }
-        }
-}
 
 /**
  * Where focus goes when the screen changes under it: at start, after an app moves or a program leaves a
@@ -231,28 +151,3 @@ internal fun HomeFocusEffects(
         }
     }
 }
-
-/**
- * Reads the rows of the top row's apps that haven't been read yet, one at a time, a little after the home
- * screen comes up. A row is otherwise read only when focus first stops on its app, which makes it appear
- * a moment late, and has its pictures decoded while the dock is still moving. Rows already read aren't
- * touched: they show at once on arrival and refresh themselves from there.
- */
-@Composable
-internal fun ShelfPrefetch(viewModel: HomeViewModel, apps: List<AppInfo>, enabled: Boolean) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(apps, enabled) {
-        if (!enabled) return@LaunchedEffect
-        lifecycle.currentStateFlow
-            .map { it.isAtLeast(Lifecycle.State.RESUMED) }
-            .distinctUntilChanged()
-            .collectLatest { resumed ->
-                if (!resumed) return@collectLatest
-                delay(PREFETCH_DELAY_MS)
-                for (app in apps) if (viewModel.cachedShelfArt(app) == null) viewModel.shelfArt(app)
-            }
-    }
-}
-
-/** Long enough for the home screen to settle and an app's row in focus to load first. */
-private const val PREFETCH_DELAY_MS = 1_500L

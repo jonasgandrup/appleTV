@@ -28,12 +28,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -45,8 +43,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.ShelfArt
 import app.lumen.core.apps.UpNextItem
@@ -61,8 +57,6 @@ import app.lumen.core.settings.GradientPreset
 import app.lumen.core.settings.Wallpaper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -136,59 +130,6 @@ internal fun Hero(
 private const val SHELF_ROW_FOCUS_SCALE = 1.05f
 /** Shorter than the old row's fade out, so the stage never stands empty between two rows. */
 private const val ROW_SETTLE_MS = 100L
-
-/**
- * The [hero]'s own row of programs from its TV channels, once focus has rested on it for a moment, so
- * gliding along the dock doesn't fetch tiles for every app passed. A row already loaded shows at
- * once. Holds the last row until the next arrives; check its package before using it.
- *
- * What's shown stays until something better replaces it. It's read again when the TV provider says an
- * app changed what it publishes (see [readWhenTold]), and on a change in [removedPrograms], which can
- * change what's on the stage.
- */
-@Composable
-internal fun rememberShelfArt(hero: State<AppInfo?>, enabled: Boolean, removedPrograms: Map<String, String>, viewModel: HomeViewModel): State<ShelfArt?> {
-    val art = remember { mutableStateOf<ShelfArt?>(null) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(enabled, removedPrograms) {
-        snapshotFlow { hero.value?.takeIf { enabled } }
-            .distinctUntilChangedBy { it?.packageName }
-            .collectLatest { app ->
-                art.value = app?.let(viewModel::cachedShelfArt)
-                if (app == null) return@collectLatest
-                delay(SHELF_ART_SETTLE_MS)
-                // Taken before reading, so a change that lands during the read is read again.
-                val readAt = viewModel.programChanges.value
-                art.value = viewModel.shelfArt(app)
-                // A picture that wouldn't download is tried again a few times: the provider can't say when the network's back.
-                var retries = SHELF_ART_RETRIES
-                while (retries-- > 0 && viewModel.shelfArtIncomplete(app)) {
-                    delay(SHELF_ART_RETRY_MS)
-                    lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-                    art.value = viewModel.refreshShelfArt(app)
-                }
-                val readable = viewModel.canReadPrograms
-                readWhenTold(
-                    lifecycle,
-                    viewModel.programChanges,
-                    { viewModel.trustsProgramChanges },
-                    SHELF_ART_RECHECK_MS,
-                    readAt = if (readable) readAt else NOTHING_READ,
-                ) {
-                    // Until the provider's word can be relied on, any app's row may be out of date by now.
-                    if (!viewModel.trustsProgramChanges) viewModel.expireShelfArt()
-                    art.value = viewModel.refreshShelfArt(app)
-                    viewModel.canReadPrograms
-                }
-            }
-    }
-    return art
-}
-
-private const val SHELF_ART_SETTLE_MS = 250L
-private const val SHELF_ART_RETRIES = 3
-private const val SHELF_ART_RETRY_MS = 10_000L
-private const val SHELF_ART_RECHECK_MS = 20_000L
 
 /**
  * The stage behind everything: a deep blur of the focused program in the app's row ([glow]), or of

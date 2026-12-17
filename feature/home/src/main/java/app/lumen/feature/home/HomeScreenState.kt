@@ -32,9 +32,9 @@ import app.lumen.core.settings.AppFolder
  */
 @Stable
 internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, val listState: LazyListState) {
-    /** Held as State and read only by the stage, so moving along the dock recomposes the stage rather than the whole screen. */
-    val focusedApp = mutableStateOf<AppInfo?>(null)
-    /** Held as State and read only by the stage, like [focusedApp]. */
+    /** The top-row app focus was last on, so focus can go back to it. Read only when moving focus. */
+    var dockApp: String? = null
+    /** Held as State and read only by the stage, so moving along its row recomposes the stage rather than the whole screen. */
     val focusedRecommendation = mutableStateOf<UpNextItem?>(null)
 
     /** Focus is below the top row, so the stage gives way to the rows under it. */
@@ -117,7 +117,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     /** Focus back to the top row, on the app last focused there if it's still around. */
     fun focusDock() {
         // The app last focused there can be gone by now, which leaves its requester unattached.
-        val returned = focusedApp.value?.let { app -> runCatching { focusFor(app.packageName).requestFocus() }.isSuccess } ?: false
+        val returned = dockApp?.let { app -> runCatching { focusFor(app).requestFocus() }.isSuccess } ?: false
         if (!returned) runCatching { firstFocus.requestFocus() }
     }
 

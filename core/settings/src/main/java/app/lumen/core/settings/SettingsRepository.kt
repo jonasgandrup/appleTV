@@ -14,6 +14,7 @@ import app.lumen.core.settings.Wallpaper.Companion.encode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,10 +27,19 @@ class SettingsRepository(context: Context) {
 
     private val store = context.applicationContext.launcherDataStore
 
-    val settings: Flow<LauncherSettings> = store.data
+    private val preferences: Flow<Preferences> = store.data
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+
+    val settings: Flow<LauncherSettings> = preferences
         .map { it.toSettings() }
         .distinctUntilChanged()
+
+    /**
+     * Programs removed from Up Next and Continue Watching, and where the user was in each when they did.
+     * Apps' own lists are read-only, so this hides them until that place changes. Kept apart from
+     * [settings]: only the program rows read it, once, and saving it shouldn't touch the rest of the screen.
+     */
+    suspend fun removedPrograms(): Map<String, String> = preferences.first()[Keys.RemovedPrograms].decodeRemoved()
 
     suspend fun initializeFavorites(packages: List<String>) {
         store.edit {
@@ -100,7 +110,6 @@ class SettingsRepository(context: Context) {
             folders = this[Keys.Folders].decodeFolders(),
             profileName = this[Keys.ProfileName].orEmpty(),
             hidden = this[Keys.Hidden].orEmpty(),
-            removedPrograms = this[Keys.RemovedPrograms].decodeRemoved(),
             wallpaper = Wallpaper.decode(this[Keys.Wallpaper]),
             ambientBackdrop = this[Keys.AmbientBackdrop] ?: defaults.ambientBackdrop,
             showClock = this[Keys.ShowClock] ?: defaults.showClock,

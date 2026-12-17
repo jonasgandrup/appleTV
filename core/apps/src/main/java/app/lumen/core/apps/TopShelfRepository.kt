@@ -91,7 +91,7 @@ private fun programKey(packageName: String, title: String?) = "$packageName|$tit
  * then is anything read again: see [watchNextChanges]. A read that fails never replaces a good result:
  * only what the app actually published does.
  */
-class TopShelfRepository(context: Context) {
+class TopShelfRepository(context: Context) : ProgramSource {
 
     private val context = context.applicationContext
     private val cache = ConcurrentHashMap<String, Entry>()
@@ -116,10 +116,10 @@ class TopShelfRepository(context: Context) {
      * Goes up each time the TV provider says an app changed its Watch Next, which is all Continue Watching
      * shows. Read again when this moves, rather than on a timer or just in case.
      */
-    val watchNextChanges: StateFlow<Int> = watchNextChanged.asStateFlow()
+    override val watchNextChanges: StateFlow<Int> = watchNextChanged.asStateFlow()
 
     /** Goes up each time an app changes anything it publishes, Watch Next or preview channels: what an app's own row shows. */
-    val programChanges: StateFlow<Int> = anythingChanged.asStateFlow()
+    override val programChanges: StateFlow<Int> = anythingChanged.asStateFlow()
 
     /**
      * Whether [watchNextChanges] and [programChanges] can be relied on alone. True from the first time the
@@ -127,7 +127,7 @@ class TopShelfRepository(context: Context) {
      * coming back from an app, as they always were.
      */
     @Volatile
-    var trustsChanges: Boolean = false
+    override var trustsChanges: Boolean = false
         private set
 
     /**
@@ -141,9 +141,14 @@ class TopShelfRepository(context: Context) {
             // Counted before anything is expired, which [refresh] relies on to catch a change that lands mid-read.
             changeCount.incrementAndGet()
             expireAll()
-            if (watchNext) watchNextChanged.update { it + 1 }
-            anythingChanged.update { it + 1 }
+            announce(watchNext)
         }
+    }
+
+    /** Tells whoever reads rows that something changed, so they read again. */
+    private fun announce(watchNext: Boolean) {
+        if (watchNext) watchNextChanged.update { it + 1 }
+        anythingChanged.update { it + 1 }
     }
 
     init {
@@ -160,19 +165,19 @@ class TopShelfRepository(context: Context) {
     /** What a read found, and whether everything it asked for arrived. */
     private class Loaded(val art: ShelfArt?, val complete: Boolean, val source: String)
 
-    val hasPermission: Boolean
+    override val hasPermission: Boolean
         get() = context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
 
     /** The cached art for [packageName] without loading anything, or null. Safe on the main thread. */
-    fun peek(packageName: String): ShelfArt? = cache[packageName]?.art
+    override fun peek(packageName: String): ShelfArt? = cache[packageName]?.art
 
-    suspend fun load(packageName: String): ShelfArt? {
+    override suspend fun load(packageName: String): ShelfArt? {
         cache[packageName]?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
         return refresh(packageName)
     }
 
     /** Reads [packageName]'s art again whatever the cache says. Hands back what was already there if nothing changed, or if the read failed. */
-    suspend fun refresh(packageName: String): ShelfArt? {
+    override suspend fun refresh(packageName: String): ShelfArt? {
         if (!hasPermission) return null
         return withContext(Dispatchers.IO) {
             val readFrom = changeCount.get()
@@ -211,10 +216,10 @@ class TopShelfRepository(context: Context) {
     }
 
     /** True when the last read of [packageName] came up short, so another try is worthwhile. */
-    fun isIncomplete(packageName: String): Boolean = cache[packageName]?.complete == false
+    override fun isIncomplete(packageName: String): Boolean = cache[packageName]?.complete == false
 
     /** Everything is reread the next time it's asked for, while still showing what's known until then. */
-    fun expireAll() {
+    override fun expireAll() {
         cache.replaceAll { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
     }
 
@@ -236,7 +241,7 @@ class TopShelfRepository(context: Context) {
      * merely suggests or has on a watchlist stay out. Anything that didn't change since last time isn't
      * fetched again.
      */
-    suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
+    override suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
         if (!hasPermission) return emptyList()
         return withContext(Dispatchers.IO) {
             val programs = packageNames.flatMap { packageName ->
@@ -273,15 +278,18 @@ class TopShelfRepository(context: Context) {
     /**
      * Hides [item] from Continue Watching, the stage and full screen. Apps' own lists can't be changed
      * from here, so it comes back only once where the user is in it changes, meaning they've watched
-     * it, or once a new episode is out. Returns what's left of Continue Watching; the stage catches up
-     * on its next read.
+     * it, or once a new episode is out. Returns what's left of Continue Watching at once; anything that
+     * reads rows hears of it as of any other change, and reads its app's row and Continue Watching again.
      */
-    fun removeProgram(item: UpNextItem): List<UpNextItem> {
+    override fun removeProgram(item: UpNextItem): List<UpNextItem> {
         val key = programKey(item.packageName, item.title)
         // Taken out first, so the newest removal goes last and is the last to be forgotten.
         removedPrograms = removedPrograms - key + (key to item.place)
+        // Counted like a change from the provider, so a read already under way can't put it back.
+        changeCount.incrementAndGet()
         expire(item.packageName)
         continuing = continuing.filterNot { it.packageName == item.packageName && it.title == item.title }
+        announce(watchNext = true)
         return continuing
     }
 
