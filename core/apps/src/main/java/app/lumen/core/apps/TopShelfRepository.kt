@@ -3,14 +3,6 @@ package app.lumen.core.apps
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.database.Cursor
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
-import android.media.tv.TvContract.PreviewPrograms
-import android.media.tv.TvContract.WatchNextPrograms
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -27,55 +19,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-
-/**
- * What an app shows above the top row, as a Top Shelf's row of tiles does on tvOS: what the user is in
- * the middle of in it, then what it recommends.
- */
-class ShelfArt(
-    val packageName: String,
-    val recommendations: List<UpNextItem>,
-    /** "Up Next" when the row starts with what the user is watching, else "Recommended". */
-    val heading: String,
-    /** Differs whenever anything shown here does, so a reread that changed nothing leaves the screen alone. */
-    internal val signature: String,
-)
-
-/** A program shown as a tile, in Continue Watching or in an app's recommendations. */
-class UpNextItem(
-    val packageName: String,
-    val title: String,
-    /**
-     * Tile art with the progress bar drawn in: 16:9, sized for the row it's shown in. Kept on the graphics
-     * chip where it can be, so its pixels can't be read; use [glow] for that.
-     */
-    val thumbnail: Bitmap,
-    /** A small copy of [thumbnail] whose pixels can be read, for the stage's colors. */
-    val glow: Bitmap,
-    /**
-     * Where the user is, like "S3, E4 · 23 min left", or why an episode not yet started is here, like
-     * "New Episode · S2, E1", leaving out whatever the app didn't say.
-     */
-    val detail: String?,
-    /** Said on the tile itself, so it shows before focus arrives: "New Episode" for one just out. Null for most. */
-    val badge: String?,
-    /** Opens the program in its app; null when the app gave none. */
-    val intentUri: String?,
-    /** Where the user is in it. When this changes, they've watched it, or a new episode is out. */
-    internal val place: String,
-    /** Differs whenever anything drawn on this tile would, so an unchanged tile needn't be made again. */
-    internal val key: String,
-) {
-    /**
-     * Which program this is, staying the same as the user watches it, so a row can follow it as it moves.
-     * No two in a row share one.
-     */
-    val id: String get() = programKey(packageName, title)
-}
 
 /**
  * Reads what apps publish to the system TV provider: each app's row above the top row, like tvOS's
@@ -156,8 +101,8 @@ class TopShelfRepository(
     init {
         // Kept for the life of the process: until the provider has something to say, it costs nothing.
         runCatching {
-            context.contentResolver.registerContentObserver(WATCH_NEXT_URI, true, Changes(watchNext = true))
-            context.contentResolver.registerContentObserver(PREVIEW_URI, true, Changes(watchNext = false))
+            context.contentResolver.registerContentObserver(ProgramTable.WatchNext.uri, true, Changes(watchNext = true))
+            context.contentResolver.registerContentObserver(ProgramTable.Preview.uri, true, Changes(watchNext = false))
         }.onFailure { Log.w(TAG, "The TV provider won't say when programs change; rows are read on coming back instead", it) }
     }
 
@@ -249,7 +194,7 @@ class TopShelfRepository(
         removed.awaitRead()
         return withContext(Dispatchers.IO) {
             val programs = packageNames.flatMap { packageName ->
-                val watchNext = runCatching { programs(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, MAX_UP_NEXT) }.getOrDefault(emptyList())
+                val watchNext = runCatching { watchNext(packageName) }.getOrDefault(emptyList())
                 if (watchNext.isNotEmpty()) Log.d(TAG, "$packageName Watch Next types: ${watchNext.map { it.watchNextType }}")
                 watchNext.map { packageName to it }
             }.let { pickContinuing(it, MAX_CONTINUING) }
@@ -260,8 +205,8 @@ class TopShelfRepository(
                 val items = programs.map { (packageName, program) ->
                     async {
                         known[program.key] ?: run {
-                            val bytes = withContext(downloading) { runCatching { open(program.art.first()).use(InputStream::readBytes) }.getOrNull() } ?: return@async null
-                            withContext(decoding) { upNextItem(packageName, program, bytes) }
+                            val bytes = withContext(downloading) { download(program.art.first()) } ?: return@async null
+                            withContext(decoding) { programTile(packageName, program, bytes) }
                         }
                     }
                 }.awaitAll().filterNotNull()
@@ -295,13 +240,13 @@ class TopShelfRepository(
         this == null || recommendations.size < previous.recommendations.size
 
     private suspend fun query(packageName: String): Loaded = coroutineScope {
-        val watchNext = programs(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, MAX_UP_NEXT)
-        val preview = programs(PREVIEW_URI, packageName, WEIGHT, MAX_ROW)
+        val watchNext = watchNext(packageName)
+        val preview = context.contentResolver.readPrograms(ProgramTable.Preview, packageName, MAX_ROW)
         Log.d(TAG, "$packageName publishes ${watchNext.size} Watch Next and ${preview.size} preview programs")
         // A program's poster and thumbnail can be the same image, so each is fetched once.
         val downloads = HashMap<Uri, Deferred<ByteArray?>>()
-        fun download(uri: Uri) = downloads.getOrPut(uri) {
-            async(downloading) { runCatching { open(uri).use(InputStream::readBytes) }.getOrNull() }
+        fun fetch(uri: Uri) = downloads.getOrPut(uri) {
+            async(downloading) { download(uri) }
         }
         // What the user is in the middle of first, as tvOS's Up Next does, then what the app suggests.
         val programs = (watchNext + preview).distinctBy { it.title }.take(MAX_ROW)
@@ -311,13 +256,13 @@ class TopShelfRepository(
         if (previous?.complete == true && previous.source == source) return@coroutineScope Loaded(previous.art, true, source)
         val known = previous?.art?.recommendations.orEmpty().associateBy { it.key }
         // Only what's new is fetched: usually just the program the user was watching.
-        val art = programs.map { program -> if (program.key in known) emptyList() else program.art.map(::download) }
+        val art = programs.map { program -> if (program.key in known) emptyList() else program.art.map(::fetch) }
         val recommendations = programs.indices.map { i ->
             async {
                 known[programs[i].key] ?: run {
                     // The sharper of its poster and thumbnail, as the tile is large.
                     val bytes = art[i].awaitAll().filterNotNull().maxByOrNull { landscapeWidth(it) ?: 0 }
-                    bytes?.let { withContext(decoding) { upNextItem(packageName, programs[i], it, large = true) } }
+                    bytes?.let { withContext(decoding) { programTile(packageName, programs[i], it, large = true) } }
                 }
             }
         }.awaitAll().filterNotNull()
@@ -328,161 +273,27 @@ class TopShelfRepository(
         Loaded(recommendations.takeIf { it.isNotEmpty() }?.let { ShelfArt(packageName, it, heading, signature) }, complete, source)
     }
 
-    /** The tile for [program], or null if it has no title or its art is too small to use. */
-    private fun upNextItem(packageName: String, program: Program, art: ByteArray, large: Boolean = false): UpNextItem? {
-        val title = program.title?.takeIf(String::isNotBlank) ?: return null
-        val thumbnail = if (large) {
-            decodeArt(art, LARGE_THUMB_WIDTH, LARGE_THUMB_HEIGHT, upscale = false, minWidth = MIN_THUMB_WIDTH)
-        } else {
-            decodeArt(art, THUMB_WIDTH, THUMB_HEIGHT, upscale = true, minWidth = MIN_THUMB_WIDTH)
-        } ?: return null
-        program.progress?.let { drawProgress(thumbnail, it) }
-        val glow = Bitmap.createScaledBitmap(thumbnail, GLOW_WIDTH, GLOW_HEIGHT, true)
-        return UpNextItem(packageName, title, thumbnail.onGraphicsChip(), glow, program.detail, program.badge, program.intentUri, program.place, program.key)
-    }
-
-    /** Up to [limit] programs with landscape art, best first: most recently watched, or highest weighted. */
-    private fun programs(base: Uri, packageName: String, rankColumn: String, limit: Int): List<Program> {
-        // The provider rejects selections from apps without full EPG access; it filters by this parameter instead.
-        val uri = base.buildUpon().appendQueryParameter("package", packageName).build()
-        val isWatchNext = base == WATCH_NEXT_URI
-        val projection = arrayOf(
-            TITLE, POSTER_URI, POSTER_ASPECT, THUMBNAIL_URI, THUMBNAIL_ASPECT, INTENT_URI, POSITION, DURATION,
-            SEASON, EPISODE, rankColumn,
-        ) + if (isWatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()
-        val cursor = context.contentResolver.query(uri, projection, null, null, null) ?: return emptyList()
-        return cursor.use { c ->
-            buildList {
-                while (c.moveToNext()) {
-                    val art = landscapeArt(c)
-                    if (art.isEmpty()) continue
-                    val position = c.longOrZero(POSITION)
-                    val duration = c.longOrZero(DURATION)
-                    val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
-                    val episode = episodeLabel(c.stringOrNull(SEASON), c.stringOrNull(EPISODE))
-                    val type = if (isWatchNext) c.getColumnIndex(WATCH_NEXT_TYPE).takeIf { it >= 0 && !c.isNull(it) }?.let(c::getInt) else null
-                    val caption = caption(type, position, duration, episode)
-                    val title = c.stringOrNull(TITLE)
-                    val place = placeOf(episode, position)
-                    if (isWatchNext && removed.hides(packageName, title, place)) continue
-                    add(Program(title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI), progress, caption.detail, caption.badge, type, place))
-                }
-            }.sortedByDescending { it.rank }.take(limit)
+    /** Up to [MAX_UP_NEXT] of what the user is in the middle of in [packageName], leaving out what they removed. */
+    private fun watchNext(packageName: String): List<Program> =
+        context.contentResolver.readPrograms(ProgramTable.WatchNext, packageName, MAX_UP_NEXT) { title, place ->
+            removed.hides(packageName, title, place)
         }
-    }
 
-    /** The poster and thumbnail, each if it's landscape. Portrait art would be cropped to a sliver in a wide tile. */
-    private fun landscapeArt(c: Cursor): List<Uri> {
-        fun art(uriColumn: String, aspectColumn: String): Uri? {
-            val uri = c.stringOrNull(uriColumn)?.takeIf { it.isNotBlank() } ?: return null
-            val aspect = c.getColumnIndex(aspectColumn).takeIf { it >= 0 && !c.isNull(it) }?.let(c::getInt)
-            return Uri.parse(uri).takeIf { aspect == null || aspect in LANDSCAPE_ASPECTS }
-        }
-        return listOfNotNull(art(POSTER_URI, POSTER_ASPECT), art(THUMBNAIL_URI, THUMBNAIL_ASPECT)).distinct()
-    }
-
-    /** The image's width if it's landscape, else null. Reads only its header. */
-    private fun landscapeWidth(bytes: ByteArray): Int? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        return bounds.outWidth.takeIf { it > 0 && it >= bounds.outHeight }
-    }
-
-    /**
-     * This bitmap moved to the graphics chip, where it's drawn from, rather than kept in ordinary memory and
-     * copied there as well: a row of large tiles is over 10 MB in each place. Falls back to this one when
-     * the chip won't take it.
-     */
-    private fun Bitmap.onGraphicsChip(): Bitmap {
-        val moved = runCatching { copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: return this
-        recycle()
-        return moved
-    }
-
-    /** tvOS's thin progress bar along the bottom of the tile: a white fill on a translucent track. */
-    private fun drawProgress(thumbnail: Bitmap, progress: Float) {
-        val canvas = Canvas(thumbnail)
-        val w = thumbnail.width.toFloat()
-        val h = thumbnail.height.toFloat()
-        val inset = w * PROGRESS_INSET
-        val bar = h * PROGRESS_HEIGHT
-        val bottom = h - inset
-        val track = RectF(inset, bottom - bar, w - inset, bottom)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // A soft shade under the bar keeps it visible on bright art.
-        paint.color = 0x59000000
-        canvas.drawRoundRect(RectF(track.left - 1, track.top - 1, track.right + 1, track.bottom + 1), bar, bar, paint)
-        paint.color = 0x66FFFFFF
-        canvas.drawRoundRect(track, bar / 2, bar / 2, paint)
-        paint.color = 0xFFFFFFFF.toInt()
-        val fill = RectF(track.left, track.top, track.left + track.width() * progress.coerceAtLeast(PROGRESS_MIN), track.bottom)
-        canvas.drawRoundRect(fill, bar / 2, bar / 2, paint)
-    }
-
-    private fun open(uri: Uri): InputStream = when (uri.scheme) {
-        "http", "https" -> (URL(uri.toString()).openConnection() as HttpURLConnection).run {
-            connectTimeout = NETWORK_TIMEOUT_MS
-            readTimeout = NETWORK_TIMEOUT_MS
-            inputStream.buffered()
-        }
-        else -> context.contentResolver.openInputStream(uri) ?: error("Can't open $uri")
-    }
-
-    private fun Cursor.stringOrNull(column: String): String? =
-        getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let(::getString)
-
-    private fun Cursor.longOrZero(column: String): Long =
-        getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let(::getLong) ?: 0L
+    /** The art at [uri], or null if it can't be had. */
+    private fun download(uri: Uri): ByteArray? =
+        runCatching { context.contentResolver.openArt(uri).use(InputStream::readBytes) }.getOrNull()
 
     companion object {
         /** Not in the public SDK's Manifest.permission, but an ordinary runtime permission. */
         const val PERMISSION = "android.permission.READ_TV_LISTINGS"
 
-        /** Up Next tiles are 16:9, unlike the dock's; this is their focused size in pixels. */
-        const val THUMB_WIDTH = 448
-        const val THUMB_HEIGHT = 252
-
-        /** The most a tile in an app's own row decodes, its size on screen; smaller art keeps its own size. */
-        private const val LARGE_THUMB_WIDTH = 782
-        private const val LARGE_THUMB_HEIGHT = 440
-
         private const val TAG = "TopShelf"
-        private val WATCH_NEXT_URI = WatchNextPrograms.CONTENT_URI
-        private val PREVIEW_URI = PreviewPrograms.CONTENT_URI
-        private const val TITLE = PreviewPrograms.COLUMN_TITLE
-        private const val POSTER_URI = PreviewPrograms.COLUMN_POSTER_ART_URI
-        private const val POSTER_ASPECT = PreviewPrograms.COLUMN_POSTER_ART_ASPECT_RATIO
-        private const val THUMBNAIL_URI = PreviewPrograms.COLUMN_THUMBNAIL_URI
-        private const val THUMBNAIL_ASPECT = PreviewPrograms.COLUMN_THUMBNAIL_ASPECT_RATIO
-        private const val INTENT_URI = PreviewPrograms.COLUMN_INTENT_URI
-        private const val POSITION = PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS
-        private const val DURATION = PreviewPrograms.COLUMN_DURATION_MILLIS
-        private const val SEASON = PreviewPrograms.COLUMN_SEASON_DISPLAY_NUMBER
-        private const val EPISODE = PreviewPrograms.COLUMN_EPISODE_DISPLAY_NUMBER
-        private const val LAST_ENGAGEMENT = WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
-        private const val WATCH_NEXT_TYPE = WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE
-        private const val WEIGHT = PreviewPrograms.COLUMN_WEIGHT
-        /** 16:9, 3:2 and 4:3. Square and portrait art would be cropped to a sliver. */
-        private val LANDSCAPE_ASPECTS = setOf(
-            PreviewPrograms.ASPECT_RATIO_16_9,
-            PreviewPrograms.ASPECT_RATIO_3_2,
-            PreviewPrograms.ASPECT_RATIO_4_3,
-        )
-        private const val MIN_THUMB_WIDTH = 200
         private const val MAX_UP_NEXT = 8
         /** About what fits across the screen twice, as tvOS's rows hold. */
         private const val MAX_ROW = 10
         private const val MAX_DOWNLOADS = 4
         private const val MAX_DECODES = 2
-        /** Plenty for a picture that's only ever blurred into the stage's colors. */
-        private const val GLOW_WIDTH = 192
-        private const val GLOW_HEIGHT = 108
         private const val MAX_CONTINUING = 12
-        private const val PROGRESS_INSET = 0.05f
-        private const val PROGRESS_HEIGHT = 0.024f
-        /** A sliver of fill even at the very start, so the bar reads as progress rather than a line. */
-        private const val PROGRESS_MIN = 0.04f
-        private const val NETWORK_TIMEOUT_MS = 4_000
         private const val CACHE_MS = 15 * 60_000L
         private const val RETRY_MS = 30_000L
     }

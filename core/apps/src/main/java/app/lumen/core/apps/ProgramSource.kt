@@ -1,5 +1,6 @@
 package app.lumen.core.apps
 
+import android.graphics.Bitmap
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -43,4 +44,49 @@ interface ProgramSource {
 
     /** Hides [item] from Continue Watching and its app's row; returns what's left of Continue Watching. */
     fun removeProgram(item: UpNextItem): List<UpNextItem>
+}
+
+/**
+ * What an app shows above the top row, as a Top Shelf's row of tiles does on tvOS: what the user is in
+ * the middle of in it, then what it recommends.
+ */
+class ShelfArt(
+    val packageName: String,
+    val recommendations: List<UpNextItem>,
+    /** "Up Next" when the row starts with what the user is watching, else "Recommended". */
+    val heading: String,
+    /** Differs whenever anything shown here does, so a reread that changed nothing leaves the screen alone. */
+    internal val signature: String,
+)
+
+/** A program shown as a tile, in Continue Watching or in an app's recommendations. */
+class UpNextItem(
+    val packageName: String,
+    val title: String,
+    /**
+     * Tile art with the progress bar drawn in: 16:9, sized for the row it's shown in. Kept on the graphics
+     * chip where it can be, so its pixels can't be read; use [glow] for that.
+     */
+    val thumbnail: Bitmap,
+    /** A small copy of [thumbnail] whose pixels can be read, for the stage's colors. */
+    val glow: Bitmap,
+    /**
+     * Where the user is, like "S3, E4 · 23 min left", or why an episode not yet started is here, like
+     * "New Episode · S2, E1", leaving out whatever the app didn't say.
+     */
+    val detail: String?,
+    /** Said on the tile itself, so it shows before focus arrives: "New Episode" for one just out. Null for most. */
+    val badge: String?,
+    /** Opens the program in its app; null when the app gave none. */
+    val intentUri: String?,
+    /** Where the user is in it. When this changes, they've watched it, or a new episode is out. */
+    internal val place: String,
+    /** Differs whenever anything drawn on this tile would, so an unchanged tile needn't be made again. */
+    internal val key: String,
+) {
+    /**
+     * Which program this is, staying the same as the user watches it, so a row can follow it as it moves.
+     * No two in a row share one.
+     */
+    val id: String get() = programKey(packageName, title)
 }
