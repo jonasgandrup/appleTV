@@ -8,6 +8,7 @@ composeBom = "2024.12.01"
 datastore = "1.1.1"
 coroutines = "1.9.0"
 junit = "4.13.2"
+orgJson = "20261213"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -22,6 +23,8 @@ compose-foundation = { group = "androidx.compose.foundation", name = "foundation
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+# The JSON Android has built in, for tests that run off the device, where it is only a stub.
+org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 
 [bundles]
 compose = ["compose-ui", "compose-ui-graphics", "compose-foundation"]

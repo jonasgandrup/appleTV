@@ -76,9 +76,6 @@ class UpNextItem(
     val id: String get() = programKey(packageName, title)
 }
 
-/** Which program this is, for telling programs apart and for remembering ones the user removed. */
-private fun programKey(packageName: String, title: String?) = "$packageName|$title"
-
 /**
  * Reads what apps publish to the system TV provider: each app's row above the top row, like tvOS's
  * Top Shelf, and Continue Watching across them.
@@ -247,13 +244,8 @@ class TopShelfRepository(context: Context) : ProgramSource {
             val programs = packageNames.flatMap { packageName ->
                 val watchNext = runCatching { programs(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, MAX_UP_NEXT) }.getOrDefault(emptyList())
                 if (watchNext.isNotEmpty()) Log.d(TAG, "$packageName Watch Next types: ${watchNext.map { it.watchNextType }}")
-                watchNext.filter { it.isContinuing }.map { packageName to it }
-            }
-                .sortedByDescending { (_, program) -> program.rank }
-                // An app can list one show twice, as both the episode underway and the next one. Only the most
-                // recent stays, as the row tells its tiles apart by app and title.
-                .distinctBy { (packageName, program) -> programKey(packageName, program.title) }
-                .take(MAX_CONTINUING)
+                watchNext.map { packageName to it }
+            }.let { pickContinuing(it, MAX_CONTINUING) }
             val signature = programs.joinToString("|") { (packageName, it) -> "$packageName${it.title}${it.detail}${it.badge}${it.progress}${it.intentUri}" }
             if (signature == continuingSignature) return@withContext continuing
             coroutineScope {
@@ -344,38 +336,6 @@ class TopShelfRepository(context: Context) : ProgramSource {
         return UpNextItem(packageName, title, thumbnail.onGraphicsChip(), glow, program.detail, program.badge, program.intentUri, program.place, program.key)
     }
 
-    private class Program(
-        val title: String?,
-        /** Its landscape art, poster first, then thumbnail. Never empty. */
-        val art: List<Uri>,
-        val rank: Long,
-        val intentUri: String?,
-        /** 0..1 through the program, or null if it hasn't been started. */
-        val progress: Float?,
-        val detail: String?,
-        val badge: String?,
-        /** Why it's in Watch Next; null for a preview program, or when the app didn't say. */
-        val watchNextType: Int?,
-        val place: String,
-    ) {
-        /** Differs whenever anything drawn on this program's tile would. */
-        val key: String get() = "$title|$detail|$badge|$progress|$intentUri|$art"
-
-        /**
-         * Started, the next episode of something that was, or a new episode of a show the user had caught
-         * up on. A program with no stated type counts only if it's been started.
-         */
-        val isContinuing: Boolean
-            get() = when (watchNextType) {
-                WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE,
-                WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
-                WatchNextPrograms.WATCH_NEXT_TYPE_NEW,
-                -> true
-                null -> progress != null
-                else -> false
-            }
-    }
-
     /** Up to [limit] programs with landscape art, best first: most recently watched, or highest weighted. */
     private fun programs(base: Uri, packageName: String, rankColumn: String, limit: Int): List<Program> {
         // The provider rejects selections from apps without full EPG access; it filters by this parameter instead.
@@ -396,48 +356,13 @@ class TopShelfRepository(context: Context) : ProgramSource {
                     val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
                     val episode = episodeLabel(c.stringOrNull(SEASON), c.stringOrNull(EPISODE))
                     val type = if (isWatchNext) c.getColumnIndex(WATCH_NEXT_TYPE).takeIf { it >= 0 && !c.isNull(it) }?.let(c::getInt) else null
-                    // An episode not yet started has no progress to show, so it says why it's here instead.
-                    val status = when (type) {
-                        WatchNextPrograms.WATCH_NEXT_TYPE_NEW -> NEW_EPISODE
-                        WatchNextPrograms.WATCH_NEXT_TYPE_NEXT -> NEXT_EPISODE
-                        else -> null
-                    }?.takeIf { position <= 0 }
-                    // Only a new episode is worth calling out before focus arrives; the next one is just the show going on.
-                    val badge = status.takeIf { it == NEW_EPISODE }
-                    // How much is left once started, or how long it is before then.
-                    val time = timeLeft(position, duration) ?: duration.takeIf { position <= 0 }?.let(::lengthLabel)
-                    // Kept short enough to fit under a tile after the app's name, so an episode's status leaves out its length.
-                    val detail = (if (status != null) listOfNotNull(status, episode) else listOfNotNull(episode, time)).joinToString(" · ").ifEmpty { null }
+                    val caption = caption(type, position, duration, episode)
                     val title = c.stringOrNull(TITLE)
-                    val place = "$episode@$position"
-                    if (isWatchNext && removedPrograms[programKey(packageName, title)] == place) continue
-                    add(Program(title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI), progress, detail, badge, type, place))
+                    val place = placeOf(episode, position)
+                    if (isWatchNext && removedPrograms.hides(packageName, title, place)) continue
+                    add(Program(title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI), progress, caption.detail, caption.badge, type, place))
                 }
             }.sortedByDescending { it.rank }.take(limit)
-        }
-    }
-
-    /** "S3, E4" as Apple TV writes it, or whichever half the app gave. Display numbers may be words. */
-    private fun episodeLabel(season: String?, episode: String?): String? {
-        fun part(prefix: String, value: String?) = value?.trim()?.takeIf(String::isNotEmpty)?.let { if (it.all(Char::isDigit)) "$prefix$it" else it }
-        return listOfNotNull(part("S", season), part("E", episode)).joinToString(", ").ifEmpty { null }
-    }
-
-    /** "23 min left", "1 hr 5 min left"; null for a program not started or already finished. */
-    private fun timeLeft(position: Long, duration: Long): String? {
-        if (position <= 0 || duration <= position) return null
-        return "${lengthLabel(duration - position)} left"
-    }
-
-    /** "23 min", "2 hr", "1 hr 5 min"; null when there's no length to tell. */
-    private fun lengthLabel(ms: Long): String? {
-        if (ms <= 0) return null
-        val minutes = ((ms + 59_999) / 60_000).toInt()
-        val hours = minutes / 60
-        return when {
-            hours == 0 -> "$minutes min"
-            minutes % 60 == 0 -> "$hours hr"
-            else -> "$hours hr ${minutes % 60} min"
         }
     }
 
@@ -517,8 +442,6 @@ class TopShelfRepository(context: Context) : ProgramSource {
         private const val LARGE_THUMB_HEIGHT = 440
 
         private const val TAG = "TopShelf"
-        private const val NEW_EPISODE = "New Episode"
-        private const val NEXT_EPISODE = "Next Episode"
         private val WATCH_NEXT_URI = WatchNextPrograms.CONTENT_URI
         private val PREVIEW_URI = PreviewPrograms.CONTENT_URI
         private const val TITLE = PreviewPrograms.COLUMN_TITLE
