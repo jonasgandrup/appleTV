@@ -33,7 +33,9 @@ import app.lumen.core.designsystem.animatePressableScale
 import app.lumen.core.designsystem.liquidGlass
 import app.lumen.core.designsystem.tvClickable
 
-/* The glass tiles and buttons Control Center is made of, and how they take focus. */
+/*
+ * The glass tiles and buttons Control Center is made of, and how they take focus.
+ */
 
 /**
  * Darker than other glass: Control Center floats over whatever's on screen, often bright artwork, and

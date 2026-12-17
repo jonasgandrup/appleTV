@@ -35,7 +35,9 @@ import app.lumen.core.system.NetworkStatus
 import app.lumen.core.system.SleepTimer
 import kotlinx.coroutines.delay
 
-/* The panels Control Center opens in its own place: Sound, the network and the Sleep Timer. */
+/*
+ * The panels Control Center opens in its own place: Sound, the network and the Sleep Timer.
+ */
 
 /** Minutes offered by the Sleep Timer. */
 private val SleepTimerOptions = listOf(15, 30, 60, 90, 120)
