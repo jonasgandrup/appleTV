@@ -6,7 +6,7 @@ How to build Atrium, put it on a Chromecast with Google TV, and take it off agai
 ## Requirements
 
 - JDK 17 or newer
-- Android SDK with platform 35 and build-tools (Android Studio installs these, or use the command-line tools below)
+- Android SDK with platform 37.1 and build-tools (Android Studio installs these, or use the command-line tools below)
 - `adb` (from Android SDK platform-tools)
 
 ### Installing the SDK without Android Studio (macOS)
@@ -14,7 +14,7 @@ How to build Atrium, put it on a Chromecast with Google TV, and take it off agai
 ```sh
 brew install --cask android-commandlinetools
 export ANDROID_HOME="$(brew --prefix)/share/android-commandlinetools"
-sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+sdkmanager "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 export PATH="$ANDROID_HOME/platform-tools:$PATH"   # for adb
 ```
@@ -28,10 +28,36 @@ Or open the project in Android Studio, which writes `local.properties` for you.
 ```
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`. Install this one on the TV:
-it's optimized with R8 and is much smoother on the Chromecast than a debug build. It's signed with
-the debug key for easy sideloading; use your own signing config before sharing the APK with anyone.
+it's optimized with R8 and is much smoother on the Chromecast than a debug build.
 
 `./gradlew assembleDebug` builds `app/build/outputs/apk/debug/app-debug.apk` for development.
+
+Settings → About Atrium shows which build is on the TV, like `0.1.0 (52 · a1b2c3d)`: the number of
+commits and the commit it was built from. The build number Android sees stays the same, so any
+build, older or newer, installs over any other.
+
+### Sign every build with the same key
+
+Android only installs an update signed with the same key as what's installed. Getting past that
+means uninstalling, and uninstalling loses all of Atrium's settings: favorites, folders, wallpapers.
+Nothing is backed up.
+
+Builds are signed with your computer's debug key unless you name another, and every computer has a
+different one. So keep a copy of the key your installed Atrium was signed with, and sign every build
+with that copy. Once, on the computer you've been installing from:
+
+```sh
+mkdir -p ~/keys && cp ~/.android/debug.keystore ~/keys/atrium.keystore
+echo "atrium.signing.storeFile=$HOME/keys/atrium.keystore" >> ~/.gradle/gradle.properties
+```
+
+Back up `~/keys/atrium.keystore` somewhere safe, like a password manager, and put the same line in
+`~/.gradle/gradle.properties` on any other computer you build on. It stays out of the repository.
+For a key of your own rather than a copied debug key, also set `atrium.signing.storePassword`,
+`atrium.signing.keyAlias` and `atrium.signing.keyPassword`.
+
+**If `adb install` ever says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, don't uninstall.** It means the
+build was signed with another key: point `atrium.signing.storeFile` at the right one and build again.
 
 ## Install on the Chromecast over Wi-Fi
 
@@ -133,14 +159,30 @@ of the Chromecast) is the last resort and is never needed for the default setup.
 ```
 app/                  Activity, HOME intent filters, navigation between screens, dependency wiring
 core/designsystem/    Colors, type, spacing, liquid glass, focus-aware components (AppTile, MenuRow, …), wallpaper rendering
-core/apps/            App discovery (PackageManager), icon/banner rasterizing, launching
-core/settings/        DataStore-backed preferences, wallpaper model and library
-core/system/          Home-button override (accessibility service), shortcuts into system screens
+core/apps/            App discovery (PackageManager), icon/banner rasterizing, launching, programs from the TV provider
+core/settings/        DataStore-backed preferences, and how they're written down
+core/wallpaper/       The wallpaper model, and wallpapers and the profile picture on disk
+core/system/          Home-button override (accessibility service), device status, shortcuts into system screens
 feature/home/         Home screen: stage, top row, Continue Watching, app grid, Control Center
 feature/settings/     Settings screen, wallpaper picker, hidden apps
+build-logic/          What every module builds with: SDK levels, Java version, Compose
 ```
 
 Dependencies only point inward: features depend on `core/*`; `core` modules don't depend on features.
+`core/wallpaper` depends on nothing, and the design system depends on nothing but it.
+
+SDK levels and the Java version are set once, in `build-logic/convention/src/main/kotlin/AndroidConventions.kt`.
+
+## Checking a change
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleRelease
+```
+
+Runs the unit tests, lint and a release build with R8. GitHub runs the same on every push (see
+`.github/workflows/build.yml`). The tests cover what can be decided without a TV: when rows of
+programs are read, which programs make up Continue Watching and what their tiles say, and how
+settings are saved. How it looks and feels still needs the TV.
 
 ## Development tips
 
