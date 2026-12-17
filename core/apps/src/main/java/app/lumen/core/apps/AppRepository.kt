@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import java.text.Collator
 import java.util.concurrent.ConcurrentHashMap
@@ -39,12 +38,12 @@ class AppRepository(context: Context, scope: CoroutineScope) {
 
     /** `null` until the first scan completes. */
     val apps: StateFlow<List<AppInfo>?> = packageChanges()
-        .onStart { emit(Unit) }
         .conflate()
         .map { queryApps() }
         .flowOn(Dispatchers.IO)
         .stateIn(scope, SharingStarted.Eagerly, null)
 
+    /** Once to start with, then each time a package is installed, changed or removed. */
     private fun packageChanges(): Flow<Unit> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -60,6 +59,8 @@ class AppRepository(context: Context, scope: CoroutineScope) {
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // After registering, so an app installed while the first list is read can't be missed.
+        trySend(Unit)
         awaitClose { context.unregisterReceiver(receiver) }
     }
 
