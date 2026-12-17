@@ -180,9 +180,14 @@ SDK levels and the Java version are set once, in `build-logic/convention/src/mai
 ```
 
 Runs the unit tests, lint and a release build with R8. GitHub runs the same on every push (see
-`.github/workflows/build.yml`). The tests cover what can be decided without a TV: when rows of
-programs are read, which programs make up Continue Watching and what their tiles say, and how
-settings are saved. How it looks and feels still needs the TV.
+`.github/workflows/build.yml`). Lint reports nothing today, so anything it finds is new. The tests
+cover what can be decided without a TV: when rows of programs are read, which programs make up
+Continue Watching and what their tiles say, how settings are saved, how the home screen is
+rearranged, which apps are listed, and what the Home Button service does with Home and with the
+stock home. Some run on Robolectric, an Android that runs on the computer, and one of them drives the
+real home screen with the arrow keys, with stand-in apps, to check where focus lands after each
+action. Their first run downloads Robolectric's copy of Android. How it looks and feels still needs
+the TV.
 
 ## Development tips
 
