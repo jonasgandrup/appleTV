@@ -20,8 +20,10 @@ import java.io.IOException
 // Top-level delegate: one DataStore per process, shared by the activity and the accessibility service.
 private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(name = "launcher_settings")
 
-class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
+/** The launcher's settings, kept in [store]: the app's own, or one of a test's. */
+class SettingsRepository(private val store: DataStore<Preferences>) {
 
+    /** The one store the app and its Home Button service share. */
     constructor(context: Context) : this(context.applicationContext.launcherDataStore)
 
     private val preferences: Flow<Preferences> = store.data

@@ -1,5 +1,6 @@
 package app.lumen.feature.home
 
+import android.graphics.Bitmap
 import app.lumen.core.apps.ProgramSource
 import app.lumen.core.apps.ShelfArt
 import app.lumen.core.apps.UpNextItem
@@ -54,12 +55,24 @@ internal class FakeProgramSource : ProgramSource {
         stale += known.keys
     }
 
+    /** What Continue Watching holds, across every app. */
+    var watching = emptyList<UpNextItem>()
+
     override suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
         continueWatchingReads++
-        return emptyList()
+        return watching
     }
 
-    override fun removeProgram(item: UpNextItem): List<UpNextItem> = emptyList()
+    override fun removeProgram(item: UpNextItem): List<UpNextItem> {
+        watching = watching.filterNot { it.id == item.id }
+        return watching
+    }
 
     private fun art(packageName: String, heading: String) = ShelfArt(packageName, emptyList(), heading, heading)
+}
+
+/** A program in [packageName] called [title], with blank art. */
+internal fun program(packageName: String, title: String): UpNextItem {
+    val art = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
+    return UpNextItem(packageName, title, art, art, detail = null, badge = null, intentUri = null, place = "", key = title)
 }

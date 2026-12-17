@@ -9,6 +9,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,7 +28,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -137,7 +140,8 @@ fun HomeScreen(
                 ui.dockApp = it.packageName
                 viewModel.onDockFocused(it)
             },
-            focusFor = ui::focusFor,
+            tiles = ui.tiles,
+            place = TilePlace.TopRow,
         )
     }
     val gridActions = remember(dockActions) {
@@ -145,7 +149,8 @@ fun HomeScreen(
             onLaunch = dockActions.onLaunch,
             onOptions = dockActions.onOptions,
             onFocused = { viewModel.lastFocusKey = it.packageName },
-            focusFor = dockActions.focusFor,
+            tiles = ui.tiles,
+            place = TilePlace.Grid,
             onOpenFolder = { ui.openFolderId = it.folder.id },
             onFolderOptions = { folder, bounds -> ui.folderOptionsFor = folder to bounds },
             onFolderFocused = { viewModel.lastFocusKey = it.key },
@@ -160,7 +165,8 @@ fun HomeScreen(
             },
             onOptions = dockActions.onOptions,
             onFocused = {},
-            focusFor = dockActions.focusFor,
+            tiles = ui.tiles,
+            place = TilePlace.Folder,
         )
     }
 
@@ -175,7 +181,6 @@ fun HomeScreen(
         viewModel = viewModel,
         shelfDock = shelfDock,
         folderIsOpen = openFolder != null,
-        continueWatching = continueWatching,
         homePresses = homePresses,
         controlCenterRequests = controlCenterRequests,
         drop = ::dropLifted,
@@ -190,7 +195,13 @@ fun HomeScreen(
                 .fillMaxSize()
                 .onPreviewKeyEvent { event ->
                     ui.onKey(event, sounds = sounds, drop = ::dropLifted)
-                },
+                }
+                .onFocusChanged { ui.hasFocus = it.hasFocus }
+                // Focus comes into the home screen only where it's sent. When the tile with focus goes from a
+                // row, Android gives focus back to the screen, and Compose would put it on whatever is nearest
+                // the top, such as the clock; the screen sends it back to the top row instead.
+                .focusProperties { onEnter = { if (requestedFocusDirection != FocusDirection.Enter) cancelFocusChange() } }
+                .focusGroup(),
         ) {
             // The stage above the dock, a fixed size: the rows slide up over it rather than it shrinking, so
             // nothing has to be laid out again on every frame of the move. Everything that moves with the rows
@@ -218,69 +229,70 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth().height(stageHeight),
                 )
 
-                LazyColumn(
-                    state = ui.listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() },
-                    // Scrolling up to the screen's edge rather than clipping short of it.
-                    contentPadding = PaddingValues(top = LumenDimens.SafeVertical, bottom = 48.dp),
-                ) {
-                    item(key = SHELF_KEY) {
-                        if (dock.isEmpty()) {
-                            EmptyShelf()
-                        } else {
-                            AppRow(
-                                apps = dock,
-                                actions = dockActions,
-                                lifted = (editor.lifted as? HomeItem.App)?.app,
-                                firstTileFocus = ui.firstFocus,
-                                modifier = Modifier
-                                    .onFocusChanged {
-                                        ui.dockHasFocus = it.hasFocus
-                                        if (it.hasFocus) ui.browsingBelow = false
-                                    }
-                                    // Fades as it scrolls under the top edge, rather than leaving a strip of empty glass there.
-                                    // Each piece faded in place, sparing the GPU an offscreen copy of the whole row on every frame of a scroll.
-                                    .graphicsLayer {
-                                        alpha = ui.listState.visibleFraction(SHELF_KEY).let { ((it - 0.45f) / 0.35f).coerceIn(0f, 1f) }
-                                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                                    },
+                // The rows wait for the apps, rather than showing an empty top row and a lone Settings tile that the apps
+                // then arrive around.
+                if (!state.loading) {
+                    LazyColumn(
+                        state = ui.listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() },
+                        // Scrolling up to the screen's edge rather than clipping short of it.
+                        contentPadding = PaddingValues(top = LumenDimens.SafeVertical, bottom = 48.dp),
+                    ) {
+                        item(key = SHELF_KEY) {
+                            if (dock.isEmpty()) {
+                                EmptyShelf()
+                            } else {
+                                AppRow(
+                                    apps = dock,
+                                    actions = dockActions,
+                                    lifted = (editor.lifted as? HomeItem.App)?.app,
+                                    firstTileFocus = ui.firstFocus,
+                                    modifier = Modifier
+                                        .onFocusChanged {
+                                            ui.dockHasFocus = it.hasFocus
+                                            if (it.hasFocus) ui.browsingBelow = false
+                                        }
+                                        // Fades as it scrolls under the top edge, rather than leaving a strip of empty glass there.
+                                        // Each piece faded in place, sparing the GPU an offscreen copy of the whole row on every frame of a scroll.
+                                        .graphicsLayer {
+                                            alpha = ui.listState.visibleFraction(SHELF_KEY).let { ((it - 0.45f) / 0.35f).coerceIn(0f, 1f) }
+                                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                                        },
+                                )
+                            }
+                        }
+                        if (continueWatching.isNotEmpty() && !editor.active) {
+                            item(key = CONTINUE_KEY) {
+                                UpNextRow(
+                                    items = continueWatching,
+                                    heading = "Continue Watching",
+                                    firstTile = ui.continueFirstTile,
+                                    onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
+                                    appName = { pkg -> state.allApps.find { it.packageName == pkg }?.label },
+                                    tileModifier = { Modifier.homeTile(ui.tiles, TileSpot(it.id, TilePlace.ContinueWatching)) },
+                                    headingAlpha = { below.value },
+                                    modifier = Modifier
+                                        .graphicsLayer { translationY = below.value * ContinueBrowseDrop.toPx() - (1f - below.value) * ContinuePeekLift.toPx() }
+                                        .padding(top = 4.dp, bottom = 4.dp)
+                                        .onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
+                                )
+                            }
+                        }
+                        item(key = GRID_KEY) {
+                            AppGrid(
+                                tiles = gridTiles,
+                                actions = gridActions,
+                                onOpenSettings = { tile ->
+                                    viewModel.lastFocusKey = SETTINGS_FOCUS_KEY
+                                    onOpenSettings(tile)
+                                },
+                                lifted = editor.lifted,
+                                firstTileFocus = if (dock.isEmpty()) ui.firstFocus else null,
+                                modifier = Modifier.onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
                             )
                         }
-                    }
-                    if (continueWatching.isNotEmpty() && !editor.active) {
-                        item(key = CONTINUE_KEY) {
-                            UpNextRow(
-                                items = continueWatching,
-                                heading = "Continue Watching",
-                                firstTile = ui.continueFirstTile,
-                                onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
-                                appName = { pkg -> state.allApps.find { it.packageName == pkg }?.label },
-                                headingAlpha = { below.value },
-                                modifier = Modifier
-                                    .graphicsLayer { translationY = below.value * ContinueBrowseDrop.toPx() - (1f - below.value) * ContinuePeekLift.toPx() }
-                                    .padding(top = 4.dp, bottom = 4.dp)
-                                    .onFocusChanged {
-                                        ui.continueHasFocus = it.hasFocus
-                                        if (it.hasFocus) ui.browsingBelow = true
-                                    },
-                            )
-                        }
-                    }
-                    item(key = GRID_KEY) {
-                        AppGrid(
-                            tiles = gridTiles,
-                            actions = gridActions,
-                            onOpenSettings = { tile ->
-                                viewModel.lastFocusKey = SETTINGS_FOCUS_KEY
-                                onOpenSettings(tile)
-                            },
-                            lifted = editor.lifted,
-                            firstTileFocus = if (dock.isEmpty()) ui.firstFocus else null,
-                            settingsFocus = ui.settingsFocus,
-                            modifier = Modifier.onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
-                        )
                     }
                 }
             }
@@ -326,7 +338,7 @@ fun HomeScreen(
                 )
             }
 
-            HomeOverlays(ui, state, viewModel, device, profilePicture, openFolder, folderActions, shelfDock)
+            HomeOverlays(ui, state, viewModel, device, profilePicture, openFolder, folderActions, shelfDock, continueWatching)
         }
     }
 }

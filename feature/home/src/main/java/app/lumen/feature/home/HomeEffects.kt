@@ -10,23 +10,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalWindowInfo
-import app.lumen.core.apps.UpNextItem
-import app.lumen.core.designsystem.tryRequestFocus
+import androidx.compose.ui.platform.WindowInfo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 
 private const val SETTLE_TIMEOUT_MS = 1_000L
-private const val PENDING_FOCUS_TRIES = 20
-private const val PENDING_FOCUS_RETRY_MS = 50L
+/** How long focus waits for the tile it was sent to: a moved app's comes once the move is saved, well within this. */
+private const val ARRIVAL_TIMEOUT_MS = 2_000L
 internal const val SETTINGS_FOCUS_KEY = "settings"
 
 /**
  * Where focus goes when the screen changes under it: at start, after an app moves or a program leaves a
- * row, into full screen, back to the dock, and on Home. Also opens Control Center when Home is held.
+ * row, when the tile with focus goes, back to the dock, and on Home. Also opens Control Center when Home is held.
  */
 @Composable
 internal fun HomeFocusEffects(
@@ -35,32 +33,12 @@ internal fun HomeFocusEffects(
     viewModel: HomeViewModel,
     shelfDock: List<HomeItem>,
     folderIsOpen: Boolean,
-    continueWatching: List<UpNextItem>,
     homePresses: Flow<Unit>,
     controlCenterRequests: MutableSharedFlow<Unit>,
     drop: () -> Unit,
 ) {
     val windowInfo = LocalWindowInfo.current
-    // If the last program goes while focus is on it, focus needs somewhere to land.
-    LaunchedEffect(continueWatching.isEmpty()) {
-        if (continueWatching.isEmpty() && ui.continueHasFocus) ui.firstFocus.tryRequestFocus()
-    }
-    LaunchedEffect(ui.refocus) {
-        val target = ui.refocus ?: return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
-        // The row is gone if that was its last program, which leaves its requester unattached.
-        if (!target.tryRequestFocus()) ui.firstFocus.tryRequestFocus()
-        ui.refocus = null
-    }
-
     val editor = ui.editor
-    // Focus follows the lifted app wherever it lands, even onto another row.
-    LaunchedEffect(editor.lifted, editor.dock, editor.grid) {
-        val item = editor.lifted ?: return@LaunchedEffect
-        withFrameNanos { }
-        ui.focusFor(item.key).tryRequestFocus()
-    }
     // Hand back to the saved arrangement once it matches what was dropped; give up after a moment
     // in case it never will (an app was uninstalled meanwhile, say).
     LaunchedEffect(editor.settling, shelfDock, state.grid) {
@@ -71,59 +49,38 @@ internal fun HomeFocusEffects(
         }
     }
 
-    // Initial focus once tiles exist: back where the user left off, as on returning from Settings; otherwise the first tile.
-    var initialFocusDone by remember { mutableStateOf(false) }
+    // Focus starts back where the user left off, as on returning from Settings, or else on the first tile.
+    var startedFocus by remember { mutableStateOf(false) }
     LaunchedEffect(state.loading) {
-        if (state.loading || initialFocusDone) return@LaunchedEffect
-        withFrameNanos { }
-        val returning = when (val key = viewModel.lastFocusKey) {
-            null -> null
-            SETTINGS_FOCUS_KEY -> ui.settingsFocus
-            else -> ui.knownFocus(key)
-        }
-        val restored = returning != null && returning.tryRequestFocus()
-        initialFocusDone = restored || (if (state.allApps.isEmpty()) ui.settingsFocus else ui.firstFocus).tryRequestFocus()
+        if (state.loading || startedFocus) return@LaunchedEffect
+        startedFocus = true
+        ui.pendingFocus = startingSpot(viewModel.lastFocusKey, shelfDock, state.grid)
     }
 
-    // The arrangement a moved app lands in arrives a moment later, so this tries again as it changes.
-    // It waits for an open folder to close, whose window would otherwise take focus back.
-    LaunchedEffect(ui.pendingFocus, shelfDock, state.grid, folderIsOpen) {
-        val key = ui.pendingFocus?.takeUnless { folderIsOpen } ?: return@LaunchedEffect
-        val inDock = shelfDock.any { it.key == key }
-        repeat(PENDING_FOCUS_TRIES) {
-            withFrameNanos { }
-            if (ui.focusFor(key).tryRequestFocus()) {
-                // Held for a moment, as this can land on the old tile with the new arrangement yet to arrive.
-                delay(SETTLE_TIMEOUT_MS)
-                ui.pendingFocus = null
-                return@LaunchedEffect
-            }
-            // Scrolled far enough away, the dock has to come back to take focus.
-            if (inDock) ui.browsingBelow = false
-            delay(PENDING_FOCUS_RETRY_MS)
-        }
+    // Focus goes to the tile it was sent to as soon as that's on screen. It waits for an open folder to
+    // close first, as the folder's window would otherwise take focus back.
+    LaunchedEffect(ui.pendingFocus, folderIsOpen) {
+        val spot = ui.pendingFocus?.takeUnless { folderIsOpen } ?: return@LaunchedEffect
+        // Scrolled far enough away, the dock has to come back to take focus.
+        if (spot.place == TilePlace.TopRow) ui.browsingBelow = false
+        val arrived = ui.tiles.focusWhenShown(spot, ARRIVAL_TIMEOUT_MS)
         ui.pendingFocus = null
-        ui.returnToDock()
+        if (!arrived) ui.returnToDock()
     }
 
-    // An app uninstalled, or removed some other way, takes focus with it if focus was on its tile.
-    val itemKeys = remember(shelfDock, state.grid) { (shelfDock + state.grid).mapTo(HashSet()) { it.key } }
-    LaunchedEffect(itemKeys) {
-        val key = viewModel.lastFocusKey ?: return@LaunchedEffect
-        if (state.loading || key == SETTINGS_FOCUS_KEY || key in itemKeys || ui.pendingFocus != null || editor.active) return@LaunchedEffect
-        withFrameNanos { }
-        ui.returnToDock()
+    // The tile with focus went (an app uninstalled, the last program in a row finished) and took focus
+    // with it. Back to the top row, unless focus is already on its way somewhere.
+    var hadFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.hasFocus) {
+        if (ui.hasFocus) hadFocus = true else if (hadFocus && ui.pendingFocus == null) ui.returnToDock()
     }
 
     // Home pressed while already home: back to the top, like tvOS. Anything open closes first, as each has
-    // a window of its own that would keep Atrium's from getting focus back. Home passes through Google TV's
-    // home for a moment, and Android puts focus back where it was once Atrium's window has it again, so
-    // moving focus waits for that rather than having the move undone.
+    // a window of its own that would keep Atrium's from getting focus back.
     LaunchedEffect(homePresses) {
         homePresses.collect {
             if (ui.closeForHome(drop)) return@collect
-            snapshotFlow { windowInfo.isWindowFocused }.first { it }
-            withFrameNanos { }
+            awaitWindowFocus(windowInfo)
             ui.focusFirstApp()
         }
     }
@@ -144,11 +101,32 @@ internal fun HomeFocusEffects(
         if (list.firstVisibleItemIndex == 0) list.animateScrollBy(-list.firstVisibleItemScrollOffset.toFloat(), BrowseSpec) else list.animateScrollToItem(0)
         val owed = ui.dockFocusOwed ?: return@LaunchedEffect
         ui.dockFocusOwed = null
-        snapshotFlow { windowInfo.isWindowFocused }.first { it }
-        withFrameNanos { }
+        awaitWindowFocus(windowInfo)
         when (owed) {
             DockFocus.FirstApp -> ui.focusFirstApp()
             DockFocus.LastApp -> ui.focusDock()
         }
     }
+}
+
+/** Where focus starts: on the tile [lastFocusKey] names if it's still there, or else the first. */
+private fun startingSpot(lastFocusKey: String?, dock: List<HomeItem>, grid: List<HomeItem>): TileSpot {
+    if (lastFocusKey == SETTINGS_FOCUS_KEY) return SettingsSpot
+    if (lastFocusKey != null) {
+        if (dock.any { it.key == lastFocusKey }) return TileSpot(lastFocusKey, TilePlace.TopRow)
+        if (grid.any { it.key == lastFocusKey }) return TileSpot(lastFocusKey, TilePlace.Grid)
+    }
+    return dock.firstOrNull()?.let { TileSpot(it.key, TilePlace.TopRow) }
+        ?: grid.firstOrNull()?.let { TileSpot(it.key, TilePlace.Grid) }
+        ?: SettingsSpot
+}
+
+/**
+ * Waits until Atrium's window has focus, and a frame more. Home passes through Google TV's home for a
+ * moment, and once the window has focus back Android returns focus to where it was in it, which would undo
+ * a move made before then.
+ */
+private suspend fun awaitWindowFocus(windowInfo: WindowInfo) {
+    snapshotFlow { windowInfo.isWindowFocused }.first { it }
+    withFrameNanos { }
 }

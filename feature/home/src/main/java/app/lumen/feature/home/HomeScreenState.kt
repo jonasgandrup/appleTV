@@ -1,8 +1,7 @@
 package app.lumen.feature.home
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyListState
@@ -23,7 +22,6 @@ import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.UpNextItem
 import app.lumen.core.designsystem.LiveFrost
 import app.lumen.core.designsystem.UiSounds
-import app.lumen.core.designsystem.tryRequestFocus
 import app.lumen.core.settings.AppFolder
 
 /**
@@ -48,30 +46,26 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     var controlCenterOpen by mutableStateOf(false)
 
     var dockHasFocus by mutableStateOf(false)
-    var continueHasFocus by mutableStateOf(false)
-    /** Where focus goes after a program leaves a row, since it was on that program's tile. */
-    var refocus by mutableStateOf<FocusRequester?>(null)
-    /** A tile that should take focus as soon as it exists: where an app just moved to, say. */
-    var pendingFocus by mutableStateOf<String?>(null)
+    /** Something on the home screen itself has focus, rather than nothing, as when the tile with it went away. */
+    var hasFocus by mutableStateOf(false)
+    /**
+     * The tile focus is on its way to, once it's on screen: where an app just moved to, say. The remote
+     * outranks it, so any press cancels it.
+     */
+    var pendingFocus by mutableStateOf<TileSpot?>(null)
     /** Focus was asked for while the dock was scrolled away, so it goes there once the dock is back. */
     var dockFocusOwed by mutableStateOf<DockFocus?>(null)
     /** Back's press began here, so its release is ours to act on. Read only when keys arrive. */
     private var backPressed = false
 
+    /** The first tile: the top row's first app, or the grid's first tile when the top row is empty. */
     val firstFocus = FocusRequester()
-    val settingsFocus = FocusRequester()
     val continueFirstTile = FocusRequester()
     val recommendationsFirstTile = FocusRequester()
-    private val tileFocus = mutableMapOf<String, FocusRequester>()
+    val tiles = HomeTiles()
 
     val editor = HomeEditor()
     val liveFrost = LiveFrost()
-
-    /** One requester per home screen item, so focus can follow one that moved in Edit Home Screen. */
-    fun focusFor(key: String): FocusRequester = tileFocus.getOrPut(key) { FocusRequester() }
-
-    /** The requester for [key] if its tile has ever been shown. */
-    fun knownFocus(key: String): FocusRequester? = tileFocus[key]
 
     /** Closes whatever is open over the home screen. */
     fun closeOverlays() {
@@ -97,15 +91,9 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
         return wasBelow
     }
 
-    /**
-     * The dock hands focus arriving from outside it to the tile last focused there, which is right for Up
-     * and Back but not for Home, so a second request, once focus is inside, moves it on to the first app.
-     */
-    suspend fun focusFirstApp() {
-        repeat(2) {
-            firstFocus.tryRequestFocus()
-            withFrameNanos { }
-        }
+    /** Focus to the first app, as Home asks, rather than to the one last focused in the dock. */
+    fun focusFirstApp() {
+        firstFocus.focusTile()
     }
 
     /** Up to the top row from wherever focus is. Scrolled far enough away, the dock doesn't exist to take focus until it's scrolled back. */
@@ -118,8 +106,8 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     /** Focus back to the top row, on the app last focused there if it's still around. */
     fun focusDock() {
         // The app last focused there can be gone by now, which leaves its requester unattached.
-        val returned = dockApp?.let { app -> focusFor(app).tryRequestFocus() } ?: false
-        if (!returned) firstFocus.tryRequestFocus()
+        val returned = dockApp?.let { app -> tiles.focusFor(TileSpot(app, TilePlace.TopRow)).focusTile() } ?: false
+        if (!returned) firstFocus.focusTile()
     }
 
     /**
@@ -135,6 +123,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
 
     /** The home screen's own answer to a key, ahead of Compose's focus handling; true when it's taken. */
     fun onKey(event: KeyEvent, sounds: UiSounds?, drop: () -> Unit): Boolean {
+        if (event.type == KeyEventType.KeyDown) pendingFocus = null
         // Taken here, ahead of Compose, which would otherwise treat Back as a focus move of its own and
         // send focus somewhere unexpected. Acts on a press that began here, not on the release of one
         // that closed an app or a menu.
@@ -159,7 +148,11 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
             }
             else -> return false
         }
-        if (event.type == KeyEventType.KeyDown && editor.move(direction)) sounds?.move()
+        if (event.type == KeyEventType.KeyDown && editor.move(direction)) {
+            sounds?.move()
+            // Focus follows the lifted app wherever it lands, even onto another row, where it's a new tile.
+            pendingFocus = editor.liftedSpot()
+        }
         return true
     }
 }

@@ -45,8 +45,9 @@ import app.lumen.core.designsystem.LumenType
  * and their title, episode and time left only while focused, after the name [appName] gives their
  * app when the row mixes apps. Holding select on a tile asks for [onOptions], with its bounds in the
  * window to anchor a menu to. [firstTile] takes focus when something enters the row for the first
- * time, or when a tile goes away. [onItemFocused] hears which tile has focus. [headingAlpha] is read
- * while drawing, so it can animate without recomposing the row.
+ * time, or once the tile last focused there has gone. [onItemFocused] hears which tile has focus, and
+ * [tileModifier] is added to each tile's own. [headingAlpha] is read while drawing, so it can animate
+ * without recomposing the row.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -58,6 +59,7 @@ internal fun UpNextRow(
     modifier: Modifier = Modifier,
     appName: (String) -> String? = { null },
     onItemFocused: (UpNextItem) -> Unit = {},
+    tileModifier: (UpNextItem) -> Modifier = { Modifier },
     headingAlpha: () -> Float = { 1f },
     tileWidth: Dp = LumenDimens.ProgramTileWidth,
     tileHeight: Dp = LumenDimens.ProgramTileHeight,
@@ -89,7 +91,7 @@ internal fun UpNextRow(
                     appName(item.packageName),
                     onOptions,
                     onItemFocused,
-                    if (index == 0) Modifier.focusRequester(firstTile) else Modifier,
+                    (if (index == 0) Modifier.focusRequester(firstTile) else Modifier).then(tileModifier(item)),
                     tileWidth,
                     tileHeight,
                     focusScale,

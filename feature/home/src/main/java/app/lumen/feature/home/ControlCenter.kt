@@ -28,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -149,11 +148,9 @@ internal fun ControlCenter(
     ) { _, first ->
         val run = rememberRun(onDismiss)
         val close = LocalOverlayClose.current
-        // The buttons are replaced when moving between pages, so focus has to follow.
-        LaunchedEffect(page) {
-            withFrameNanos { }
-            first.tryRequestFocus()
-        }
+        // The buttons are replaced when moving between pages, so focus has to follow. They're in place by the
+        // time this runs, after the change that swapped them.
+        LaunchedEffect(page) { first.tryRequestFocus() }
         Column(
             Modifier
                 .padding(horizontal = LumenDimens.SafeHorizontal, vertical = LumenDimens.SafeVertical)

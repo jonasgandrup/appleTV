@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lumen.core.apps.UpNextItem
 import app.lumen.core.designsystem.Clock
 import app.lumen.core.designsystem.TextEntryDialog
 import app.lumen.core.system.DeviceStatus
@@ -72,6 +73,7 @@ internal fun HomeOverlays(
     openFolder: HomeItem.Folder?,
     folderActions: TileActions,
     shelfDock: List<HomeItem>,
+    continueWatching: List<UpNextItem>,
 ) {
     val context = LocalContext.current
 
@@ -113,7 +115,7 @@ internal fun HomeOverlays(
             onRename = { ui.renaming = folder.folder },
             onDismiss = {
                 ui.openFolderId = null
-                ui.pendingFocus = folder.key
+                ui.pendingFocus = TileSpot(folder.key, TilePlace.Grid)
             },
         )
     }
@@ -143,14 +145,16 @@ internal fun HomeOverlays(
                     val created = viewModel.moveApp(app, target)
                     if (created != null) ui.openFolderId = created
                     ui.pendingFocus = when (target) {
-                        MoveTarget.TopRow, MoveTarget.HomeScreen -> app.packageName
-                        MoveTarget.NewFolder -> created?.let(::folderKey)
-                        is MoveTarget.Folder -> folderKey(target.id)
+                        MoveTarget.TopRow -> TileSpot(app.packageName, TilePlace.TopRow)
+                        MoveTarget.HomeScreen -> TileSpot(app.packageName, TilePlace.Grid)
+                        MoveTarget.NewFolder -> created?.let { TileSpot(folderKey(it), TilePlace.Grid) }
+                        is MoveTarget.Folder -> TileSpot(folderKey(target.id), TilePlace.Grid)
                     }
                 },
                 onHide = {
                     viewModel.hide(app)
-                    ui.pendingFocus = state.favorites.firstOrNull { it.packageName != app.packageName }?.packageName
+                    ui.pendingFocus = state.favorites.firstOrNull { it.packageName != app.packageName }
+                        ?.let { TileSpot(it.packageName, TilePlace.TopRow) }
                 },
                 onDelete = if (canUninstall) {
                     { SystemActions.requestUninstall(context, app.packageName) }
@@ -168,8 +172,12 @@ internal fun HomeOverlays(
             anchor = options.bounds,
             onRemove = if (options.removable) {
                 {
+                    // Focus goes to the program that takes its place, or else the one before it. With none
+                    // left, the row goes, and focus with it back to the top row.
+                    val i = continueWatching.indexOfFirst { it.id == options.item.id }
+                    val next = continueWatching.getOrNull(i + 1) ?: continueWatching.getOrNull(i - 1)
                     viewModel.removeProgram(options.item)
-                    ui.refocus = ui.continueFirstTile
+                    ui.pendingFocus = next?.let { TileSpot(it.id, TilePlace.ContinueWatching) }
                 }
             } else {
                 null

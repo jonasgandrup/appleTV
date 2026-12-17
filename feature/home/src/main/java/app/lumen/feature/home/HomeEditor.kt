@@ -49,6 +49,13 @@ internal class HomeEditor {
         settling = false
     }
 
+    /** Where the lifted item's tile is now, in the top row or the grid. */
+    fun liftedSpot(): TileSpot? {
+        val item = lifted ?: return null
+        val place = if (dock.any { it.key == item.key }) TilePlace.TopRow else TilePlace.Grid
+        return TileSpot(item.key, place)
+    }
+
     fun matches(savedDock: List<HomeItem>, savedGrid: List<HomeItem>): Boolean =
         savedDock.map { it.key } == dock.map { it.key } && savedGrid.map { it.key } == grid.map { it.key }
 

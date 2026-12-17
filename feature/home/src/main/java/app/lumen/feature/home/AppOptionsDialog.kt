@@ -8,7 +8,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -77,8 +76,8 @@ internal fun AppOptionsDialog(anchor: Rect, options: AppOptions, onDismiss: () -
     ) { firstRow ->
         val run = rememberRun(onDismiss)
         // The rows are replaced when moving between the menu and its Move to list, so focus has to follow.
+        // They're in place by the time this runs, after the change that swapped them.
         LaunchedEffect(choosingMove) {
-            withFrameNanos { }
             (if (!choosingMove && cameBack) moveRow else firstRow).tryRequestFocus()
         }
         if (choosingMove) {

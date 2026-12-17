@@ -73,8 +73,9 @@ internal class TileActions(
     /** Hold on a tile; [Rect] is the tile's bounds in the window, for anchoring the menu beside it. */
     val onOptions: (AppInfo, Rect) -> Unit,
     val onFocused: (AppInfo) -> Unit,
-    /** One requester per home screen item, so focus can follow one that moved in Edit Home Screen. */
-    val focusFor: (String) -> FocusRequester,
+    /** Where the tiles are, so focus can be sent to one as it arrives, as when an app moves. */
+    val tiles: HomeTiles,
+    val place: TilePlace,
     val onOpenFolder: (HomeItem.Folder) -> Unit = {},
     /** Hold on a folder; [Rect] is its bounds in the window. */
     val onFolderOptions: (HomeItem.Folder, Rect) -> Unit = { _, _ -> },
@@ -166,7 +167,6 @@ internal fun AppGrid(
     modifier: Modifier = Modifier,
     lifted: HomeItem? = null,
     firstTileFocus: FocusRequester? = null,
-    settingsFocus: FocusRequester? = null,
 ) {
     Layout(
         modifier = modifier
@@ -194,7 +194,7 @@ internal fun AppGrid(
                         GridTile.Settings -> SettingsTile(
                             onClick = onOpenSettings,
                             modifier = Modifier.animatePlacement(),
-                            tileModifier = if (settingsFocus != null) first.focusRequester(settingsFocus) else first,
+                            tileModifier = first.homeTile(actions.tiles, SettingsSpot),
                         )
                     }
                 }
@@ -256,7 +256,7 @@ private fun FolderTile(folder: HomeItem.Folder, actions: TileActions, lifted: Bo
         lifted = lifted,
         modifier = modifier,
         tileModifier = tileModifier
-            .focusRequester(actions.focusFor(folder.key))
+            .homeTile(actions.tiles, TileSpot(folder.key, actions.place))
             .then(bounds.modifier),
     )
 }
@@ -349,7 +349,7 @@ private fun LauncherTile(app: AppInfo, actions: TileActions, lifted: Boolean, mo
         showLabel = showLabel,
         modifier = modifier,
         tileModifier = tileModifier
-            .focusRequester(actions.focusFor(app.packageName))
+            .homeTile(actions.tiles, TileSpot(app.packageName, actions.place))
             .then(bounds.modifier),
     )
 }

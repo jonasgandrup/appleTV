@@ -9,6 +9,8 @@ datastore = "1.3.0"
 coroutines = "1.11.0"
 junit = "4.13.2"
 orgJson = "20261213"
+robolectric = "4.18.1"
+androidxTestJunit = "1.3.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -23,6 +25,11 @@ compose-foundation = { group = "androidx.compose.foundation", name = "foundation
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+# Android itself on the JVM, for tests of the screens that run off the device.
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestJunit" }
+compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 # The JSON Android has built in, for tests that run off the device, where it is only a stub.
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 

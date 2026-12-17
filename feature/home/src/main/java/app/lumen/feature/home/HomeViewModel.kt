@@ -11,8 +11,8 @@ import app.lumen.core.apps.AppCategory
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.AppRepository
+import app.lumen.core.apps.ProgramSource
 import app.lumen.core.apps.ShelfArt
-import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.apps.UpNextItem
 import app.lumen.core.settings.AppFolder
 import app.lumen.core.settings.HomeLayout
@@ -63,7 +63,7 @@ class HomeViewModel(
     private val launcher: AppLauncher,
     private val settings: SettingsRepository,
     private val wallpapers: WallpaperLibrary,
-    private val topShelf: TopShelfRepository,
+    programs: ProgramSource,
     /** The device's network, audio and what's playing, for the clock's status icons and Control Center. */
     val device: DeviceStatus,
 ) : ViewModel() {
@@ -88,7 +88,7 @@ class HomeViewModel(
     private val shown = MutableStateFlow(false)
 
     private val rows = ProgramRows(
-        source = topShelf,
+        source = programs,
         scope = viewModelScope,
         // Only an app the stage takes its colors from has its row shown above the top row.
         stageApp = combine(hero, state) { app, current -> app?.packageName?.takeIf { current.settings.ambientBackdrop } },
@@ -189,10 +189,10 @@ class HomeViewModel(
             launcher: AppLauncher,
             settings: SettingsRepository,
             wallpapers: WallpaperLibrary,
-            topShelf: TopShelfRepository,
+            programs: ProgramSource,
             device: DeviceStatus,
         ): ViewModelProvider.Factory =
-            viewModelFactory { initializer { HomeViewModel(apps, launcher, settings, wallpapers, topShelf, device) } }
+            viewModelFactory { initializer { HomeViewModel(apps, launcher, settings, wallpapers, programs, device) } }
     }
 }
 
