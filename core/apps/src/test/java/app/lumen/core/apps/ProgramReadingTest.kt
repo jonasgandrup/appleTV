@@ -1,0 +1,61 @@
+package app.lumen.core.apps
+
+import android.database.MatrixCursor
+import android.media.tv.TvContract.PreviewPrograms
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [32])
+class ProgramReadingTest {
+    private val cursor = MatrixCursor(
+        arrayOf(PreviewPrograms.COLUMN_TITLE, PreviewPrograms.COLUMN_WEIGHT, PreviewPrograms.COLUMN_POSTER_ART_URI),
+    )
+
+    private fun add(title: String?, rank: Long?, art: String? = "content://art/poster") {
+        cursor.addRow(arrayOf<Any?>(title, rank, art))
+    }
+
+    @Test
+    fun `ties keep provider order even when a later row displaces a tile`() {
+        add("First", 2)
+        add("Second", 2)
+        add("Third", 2)
+        add("Highest", 3)
+        add("Fourth", 2)
+
+        val row = cursor.use { it.bestPrograms(ProgramTable.Preview, 3) { _, _ -> false } }
+        assertEquals(listOf("Highest", "First", "Second"), row.map { it.title })
+    }
+
+    @Test
+    fun `hidden or unusable programs never take a slot`() {
+        add("Hidden", 9)
+        add(null, 8)
+        add(" ", 7)
+        add("No art", 6, null)
+        add("Unranked", null)
+        add("Watch", 2)
+        add("Last", -1)
+
+        val row = cursor.use { it.bestPrograms(ProgramTable.Preview, 2) { title, _ -> title == "Hidden" } }
+        assertEquals(listOf("Watch", "Unranked"), row.map { it.title })
+    }
+
+    @Test
+    fun `lower ranked rows only need their rank read after the row fills`() {
+        repeat(1_000) { add("Program $it", 1000L - it) }
+        var inspected = 0
+        val row = cursor.use {
+            it.bestPrograms(ProgramTable.Preview, 10) { _, _ ->
+                inspected++
+                false
+            }
+        }
+        assertEquals(10, row.size)
+        assertEquals(10, inspected)
+    }
+}

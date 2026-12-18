@@ -57,22 +57,26 @@ internal class FakeProgramSource : ProgramSource {
 
     /** What Continue Watching holds, across every app. */
     var watching = emptyList<UpNextItem>()
+    var duringContinueWatchingRead: () -> Unit = {}
 
-    override suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
+    override suspend fun continueWatching(packageNames: List<String>, previous: List<UpNextItem>): List<UpNextItem> {
         continueWatchingReads++
-        return watching
+        val result = watching.filter { it.packageName in packageNames }
+        duringContinueWatchingRead()
+        return result
     }
 
-    override fun removeProgram(item: UpNextItem): List<UpNextItem> {
+    override fun removeProgram(item: UpNextItem) {
         watching = watching.filterNot { it.id == item.id }
-        return watching
+        watchNextChanges.value++
+        programChanges.value++
     }
 
-    private fun art(packageName: String, heading: String) = ShelfArt(packageName, emptyList(), heading, heading)
+    private fun art(packageName: String, heading: String) = ShelfArt(packageName, emptyList(), heading)
 }
 
 /** A program in [packageName] called [title], with blank art. */
 internal fun program(packageName: String, title: String): UpNextItem {
     val art = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
-    return UpNextItem(packageName, title, art, art, detail = null, badge = null, intentUri = null, place = "", key = title)
+    return UpNextItem(packageName, title, art, art, detail = null, badge = null, intentUri = null, place = "", art = emptyList(), progress = null)
 }

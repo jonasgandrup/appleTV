@@ -9,11 +9,9 @@ import androidx.core.graphics.scale
 
 /**
  * The tile for [program] in [packageName]'s row, or in Continue Watching: its [art] decoded, with the
- * progress bar drawn in. [large] for a tile in an app's own row. Null if it has no title, or its art is
- * too small to use.
+ * progress bar drawn in. [large] for a tile in an app's own row. Null for unusable artwork.
  */
 internal fun programTile(packageName: String, program: Program, art: ByteArray, large: Boolean = false): UpNextItem? {
-    val title = program.title?.takeIf(String::isNotBlank) ?: return null
     val thumbnail = if (large) {
         decodeArt(art, LARGE_THUMB_WIDTH, LARGE_THUMB_HEIGHT, upscale = false, minWidth = MIN_THUMB_WIDTH)
     } else {
@@ -21,8 +19,11 @@ internal fun programTile(packageName: String, program: Program, art: ByteArray, 
     } ?: return null
     program.progress?.let { drawProgress(thumbnail, it) }
     val glow = thumbnail.scale(GLOW_WIDTH, GLOW_HEIGHT)
-    return UpNextItem(packageName, title, thumbnail.onGraphicsChip(), glow, program.detail, program.badge, program.intentUri, program.place, program.key)
+    return program.tile(packageName, thumbnail.onGraphicsChip(), glow)
 }
+
+internal fun Program.tile(packageName: String, thumbnail: Bitmap, glow: Bitmap) =
+    UpNextItem(packageName, title, thumbnail, glow, detail, badge, intentUri, place, art, progress)
 
 /** The image's width if it's landscape, else null. Reads only its header. */
 internal fun landscapeWidth(bytes: ByteArray): Int? {

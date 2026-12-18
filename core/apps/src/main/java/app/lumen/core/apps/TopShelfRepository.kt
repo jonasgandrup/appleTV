@@ -4,23 +4,16 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
-import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.InputStream
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Reads what apps publish to the system TV provider: each app's row above the top row, like tvOS's
@@ -42,22 +35,14 @@ class TopShelfRepository(
 ) : ProgramSource {
 
     private val context = context.applicationContext
-    private val cache = ConcurrentHashMap<String, Entry>()
-    // Few at a time, so a row being read doesn't compete with the animation on screen for this device's four cores.
-    private val downloading = Dispatchers.IO.limitedParallelism(MAX_DOWNLOADS)
-    private val decoding = Dispatchers.Default.limitedParallelism(MAX_DECODES)
-    /** Replaced whole, by [continueWatching], which runs one at a time, and by [removeProgram]. */
-    @Volatile
-    private var continuing: List<UpNextItem> = emptyList()
-    private var continuingSignature: String? = null
+    private val cache = ShelfCache()
+    private val tiles = ProgramTileLoader(::download)
 
     /** Programs the user removed. See [removeProgram]. */
     private val removed = RemovedPrograms(removals, scope)
 
     private val watchNextChanged = MutableStateFlow(0)
     private val anythingChanged = MutableStateFlow(0)
-    /** Every change the provider has told of, so a read can tell whether one came while it was under way. */
-    private val changeCount = AtomicInteger()
 
     /**
      * Goes up each time the TV provider says an app changed its Watch Next, which is all Continue Watching
@@ -85,8 +70,6 @@ class TopShelfRepository(
     private inner class Changes(private val watchNext: Boolean) : ContentObserver(null) {
         override fun onChange(selfChange: Boolean) {
             trustsChanges = true
-            // Counted before anything is expired, which [refresh] relies on to catch a change that lands mid-read.
-            changeCount.incrementAndGet()
             expireAll()
             announce(watchNext)
         }
@@ -106,75 +89,33 @@ class TopShelfRepository(
         }.onFailure { Log.w(TAG, "The TV provider won't say when programs change; rows are read on coming back instead", it) }
     }
 
-    /** [source] says what the app published for this, so a reread that finds the same can stop there. */
-    private class Entry(val art: ShelfArt?, val staleAt: Long, val complete: Boolean, val source: String?)
-
-    /** What a read found, and whether everything it asked for arrived. */
-    private class Loaded(val art: ShelfArt?, val complete: Boolean, val source: String)
-
     override val hasPermission: Boolean
         get() = context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
 
     /** The cached art for [packageName] without loading anything, or null. Safe on the main thread. */
-    override fun peek(packageName: String): ShelfArt? = cache[packageName]?.art
+    override fun peek(packageName: String): ShelfArt? = cache.peek(packageName)
 
-    override suspend fun load(packageName: String): ShelfArt? {
-        cache[packageName]?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
-        return refresh(packageName)
-    }
+    override suspend fun load(packageName: String): ShelfArt? = readRow(packageName, force = false)
 
-    /** Reads [packageName]'s art again whatever the cache says. Hands back what was already there if nothing changed, or if the read failed. */
-    override suspend fun refresh(packageName: String): ShelfArt? {
-        if (!hasPermission) return null
-        removed.awaitRead()
-        return withContext(Dispatchers.IO) {
-            val readFrom = changeCount.get()
-            val loaded = try {
-                query(packageName)
+    override suspend fun refresh(packageName: String): ShelfArt? = readRow(packageName, force = true)
+
+    private suspend fun readRow(packageName: String, force: Boolean): ShelfArt? =
+        cache.read(packageName, force, trustsChanges) { previous ->
+            if (!hasPermission) return@read null
+            removed.awaitRead()
+            try {
+                withContext(Dispatchers.IO) { query(packageName, previous) }
             } catch (e: CancellationException) {
-                // Focus moved on. That says nothing about the app, so nothing gets remembered.
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "No shelf art for $packageName", e)
-                null
+                ShelfRead(previous, complete = false)
             }
-            val previous = cache[packageName]?.art
-            val art = when {
-                loaded == null -> previous
-                previous != null && !loaded.complete && loaded.art.isWorseThan(previous) -> previous
-                loaded.art?.signature == previous?.signature -> previous
-                else -> loaded.art
-            }
-            val complete = loaded?.complete == true
-            val now = SystemClock.elapsedRealtime()
-            // Once the provider's word can be relied on, a full row stands until it says something changed.
-            val staleAt = when {
-                !complete -> now + RETRY_MS
-                trustsChanges -> Long.MAX_VALUE
-                else -> now + CACHE_MS
-            }
-            cache[packageName] = Entry(art, staleAt, complete, loaded?.source)
-            // An app may have published something while this was being read, which could be missing from
-            // it. That change's expiry may have come before the line above and been overwritten by it, so
-            // it's done again here. Checked after writing, as the change is counted before it expires
-            // anything: either the expiry comes after the write, or the count shows here.
-            if (changeCount.get() != readFrom) expire(packageName)
-            art
         }
-    }
 
-    /** True when the last read of [packageName] came up short, so another try is worthwhile. */
-    override fun isIncomplete(packageName: String): Boolean = cache[packageName]?.complete == false
+    override fun isIncomplete(packageName: String) = cache.isIncomplete(packageName)
 
-    /** Everything is reread the next time it's asked for, while still showing what's known until then. */
-    override fun expireAll() {
-        cache.replaceAll { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
-    }
-
-    /** [packageName]'s row is reread the next time it's asked for, still showing until then. */
-    private fun expire(packageName: String) {
-        cache.computeIfPresent(packageName) { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
-    }
+    override fun expireAll() = cache.expireAll()
 
     /**
      * Lets go of every app's row, for when another app has the screen and could use the memory. Only the
@@ -189,88 +130,54 @@ class TopShelfRepository(
      * merely suggests or has on a watchlist stay out. Anything that didn't change since last time isn't
      * fetched again.
      */
-    override suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
+    override suspend fun continueWatching(packageNames: List<String>, previous: List<UpNextItem>): List<UpNextItem> {
         if (!hasPermission) return emptyList()
         removed.awaitRead()
         return withContext(Dispatchers.IO) {
-            val programs = packageNames.flatMap { packageName ->
-                val watchNext = runCatching { watchNext(packageName) }.getOrDefault(emptyList())
-                if (watchNext.isNotEmpty()) Log.d(TAG, "$packageName Watch Next types: ${watchNext.map { it.watchNextType }}")
-                watchNext.map { packageName to it }
-            }.let { pickContinuing(it, MAX_CONTINUING) }
-            val signature = programs.joinToString("|") { (packageName, it) -> "$packageName${it.title}${it.detail}${it.badge}${it.progress}${it.intentUri}" }
-            if (signature == continuingSignature) return@withContext continuing
-            coroutineScope {
-                val known = continuing.associateBy { it.key }
-                val items = programs.map { (packageName, program) ->
-                    async {
-                        known[program.key] ?: run {
-                            val bytes = withContext(downloading) { download(program.art.first()) } ?: return@async null
-                            withContext(decoding) { programTile(packageName, program, bytes) }
-                        }
-                    }
-                }.awaitAll().filterNotNull()
-                // A download that failed gets another try next time, with the fuller row staying up until then.
-                if (items.size < continuing.size && items.size < programs.size) return@coroutineScope continuing
-                if (items.size == programs.size) continuingSignature = signature
-                continuing = items
-                items
+            val failed = mutableSetOf<String>()
+            val found = packageNames.flatMap { app ->
+                val programs = try {
+                    watchNext(app)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cannot read Watch Next for $app", e)
+                    failed += app
+                    emptyList()
+                }
+                programs.map { app to it }
             }
+            val programs = pickContinuing(found, MAX_CONTINUING)
+            val items = tiles.load(programs, previous, large = false).items
+            // No new ranking for apps whose query failed. Keep their old tiles after the fresh ones.
+            if (failed.isEmpty()) items else (items + previous.filter { it.packageName in failed }).take(MAX_CONTINUING)
         }
     }
 
     /**
      * Hides [item] from Continue Watching, the stage and full screen. Apps' own lists can't be changed
      * from here, so it comes back only once where the user is in it changes, meaning they've watched
-     * it, or once a new episode is out. Returns what's left of Continue Watching at once; anything that
-     * reads rows hears of it as of any other change, and reads its app's row and Continue Watching again.
+     * it, or once a new episode is out. Both rows hear of it as of any other change.
      */
-    override fun removeProgram(item: UpNextItem): List<UpNextItem> {
+    override fun removeProgram(item: UpNextItem) {
         removed.add(item.packageName, item.title, item.place)
-        // Counted like a change from the provider, so a read already under way can't put it back.
-        changeCount.incrementAndGet()
-        expire(item.packageName)
-        continuing = continuing.filterNot { it.packageName == item.packageName && it.title == item.title }
+        cache.expire(item.packageName)
         announce(watchNext = true)
-        return continuing
     }
 
-    /** Whether a read that came up short lost something, rather than the app having dropped it. */
-    private fun ShelfArt?.isWorseThan(previous: ShelfArt): Boolean =
-        this == null || recommendations.size < previous.recommendations.size
-
-    private suspend fun query(packageName: String): Loaded = coroutineScope {
+    private suspend fun query(packageName: String, previous: ShelfArt?): ShelfRead {
         val watchNext = watchNext(packageName)
         val preview = context.contentResolver.readPrograms(ProgramTable.Preview, packageName, MAX_ROW)
-        Log.d(TAG, "$packageName publishes ${watchNext.size} Watch Next and ${preview.size} preview programs")
-        // A program's poster and thumbnail can be the same image, so each is fetched once.
-        val downloads = HashMap<Uri, Deferred<ByteArray?>>()
-        fun fetch(uri: Uri) = downloads.getOrPut(uri) {
-            async(downloading) { download(uri) }
-        }
-        // What the user is in the middle of first, as tvOS's Up Next does, then what the app suggests.
         val programs = (watchNext + preview).distinctBy { it.title }.take(MAX_ROW)
-        val source = programs.joinToString("\n") { it.key }
-        // Nothing has changed since last time, so there's nothing to fetch.
-        val previous = cache[packageName]
-        if (previous?.complete == true && previous.source == source) return@coroutineScope Loaded(previous.art, true, source)
-        val known = previous?.art?.recommendations.orEmpty().associateBy { it.key }
-        // Only what's new is fetched: usually just the program the user was watching.
-        val art = programs.map { program -> if (program.key in known) emptyList() else program.art.map(::fetch) }
-        val recommendations = programs.indices.map { i ->
-            async {
-                known[programs[i].key] ?: run {
-                    // The sharper of its poster and thumbnail, as the tile is large.
-                    val bytes = art[i].awaitAll().filterNotNull().maxByOrNull { landscapeWidth(it) ?: 0 }
-                    bytes?.let { withContext(decoding) { programTile(packageName, programs[i], it, large = true) } }
-                }
-            }
-        }.awaitAll().filterNotNull()
-        // A program's other picture can stand in for one that won't load, so that alone isn't worth another try.
-        val complete = programs.indices.all { i -> programs[i].key in known || art[i].any { it.await() != null } }
-        val signature = recommendations.joinToString("\n") { it.key }
+        val row = tiles.load(programs.map { packageName to it }, previous?.recommendations.orEmpty(), large = true)
+        val recommendations = row.items
         val heading = if (watchNext.any { program -> recommendations.any { it.title == program.title } }) "Up Next" else "Recommended"
-        Loaded(recommendations.takeIf { it.isNotEmpty() }?.let { ShelfArt(packageName, it, heading, signature) }, complete, source)
+        val art = when {
+            recommendations.isEmpty() -> null
+            previous?.heading == heading && previous.recommendations == recommendations -> previous
+            else -> ShelfArt(packageName, recommendations, heading)
+        }
+        return ShelfRead(art, row.complete)
     }
 
     /** Up to [MAX_UP_NEXT] of what the user is in the middle of in [packageName], leaving out what they removed. */
@@ -291,10 +198,6 @@ class TopShelfRepository(
         private const val MAX_UP_NEXT = 8
         /** About what fits across the screen twice, as tvOS's rows hold. */
         private const val MAX_ROW = 10
-        private const val MAX_DOWNLOADS = 4
-        private const val MAX_DECODES = 2
         private const val MAX_CONTINUING = 12
-        private const val CACHE_MS = 15 * 60_000L
-        private const val RETRY_MS = 30_000L
     }
 }

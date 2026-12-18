@@ -143,6 +143,20 @@ class ProgramRowsTest {
     }
 
     @Test
+    fun aProviderUpdateDoesNotWaitBehindArtworkRetries() = runTest {
+        source.incomplete += "a"
+        rows()
+        stageApp.value = "a"
+        pass(STAGE_ROW_SETTLE_MS)
+        source.incomplete.clear()
+        source.programChanges.value++
+        pass(RESUME_SETTLE_MS)
+        assertEquals(listOf("a", "a"), source.reads)
+        pass(A_LONG_WHILE)
+        assertEquals(2, source.reads.size)
+    }
+
+    @Test
     fun aRowThatComesInWholeIsNotTriedAgain() = runTest {
         source.incomplete += "a"
         rows()

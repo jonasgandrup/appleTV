@@ -1,6 +1,7 @@
 package app.lumen.core.apps
 
 import android.graphics.Bitmap
+import android.net.Uri
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -39,11 +40,11 @@ interface ProgramSource {
     /** Everything is read again the next time it's asked for. */
     fun expireAll()
 
-    /** What the user is in the middle of across [packageNames], most recent first. */
-    suspend fun continueWatching(packageNames: List<String>): List<UpNextItem>
+    /** Most recent first across [packageNames], reusing unchanged tiles from [previous]. */
+    suspend fun continueWatching(packageNames: List<String>, previous: List<UpNextItem>): List<UpNextItem>
 
-    /** Hides [item] from Continue Watching and its app's row; returns what's left of Continue Watching. */
-    fun removeProgram(item: UpNextItem): List<UpNextItem>
+    /** Hides [item] from subsequent reads and announces the change. */
+    fun removeProgram(item: UpNextItem)
 }
 
 /**
@@ -55,8 +56,6 @@ class ShelfArt(
     val recommendations: List<UpNextItem>,
     /** "Up Next" when the row starts with what the user is watching, else "Recommended". */
     val heading: String,
-    /** Differs whenever anything shown here does, so a reread that changed nothing leaves the screen alone. */
-    internal val signature: String,
 )
 
 /** A program shown as a tile, in Continue Watching or in an app's recommendations. */
@@ -81,12 +80,13 @@ class UpNextItem(
     val intentUri: String?,
     /** Where the user is in it. When this changes, they've watched it, or a new episode is out. */
     internal val place: String,
-    /** Differs whenever anything drawn on this tile would, so an unchanged tile needn't be made again. */
-    internal val key: String,
+    /** The inputs baked into the two bitmaps. Other changes can reuse the pixels. */
+    internal val art: List<Uri>,
+    internal val progress: Float?,
 ) {
     /**
      * Which program this is, staying the same as the user watches it, so a row can follow it as it moves.
      * No two in a row share one.
      */
-    val id: String get() = programKey(packageName, title)
+    val id: String = programKey(packageName, title)
 }

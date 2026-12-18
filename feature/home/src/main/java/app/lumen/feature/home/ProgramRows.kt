@@ -12,7 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Decides when the home screen's rows of programs are read, and holds what was read: the row of the app
@@ -57,7 +59,8 @@ internal class ProgramRows(
      * app's row and Continue Watching are read again as for any other.
      */
     fun remove(item: UpNextItem) {
-        continuing.value = source.removeProgram(item)
+        continuing.update { row -> row.filterNot { it.id == item.id } }
+        source.removeProgram(item)
     }
 
     /**
@@ -76,8 +79,11 @@ internal class ProgramRows(
         // A picture that wouldn't download is tried again a few times: the provider can't say when the network's back.
         var retries = STAGE_ROW_RETRIES
         while (retries-- > 0 && source.isIncomplete(app)) {
-            delay(STAGE_ROW_RETRY_MS)
+            // A real update takes precedence over waiting for the next artwork retry.
+            val changed = withTimeoutOrNull(STAGE_ROW_RETRY_MS) { source.programChanges.first { it != readAt } }
+            if (changed != null) break
             onScreen.first { it }
+            if (source.programChanges.value != readAt) break
             stageRow.value = source.refresh(app)
         }
         readWhenTold(
@@ -111,10 +117,14 @@ internal class ProgramRows(
 
     /** Continue Watching across [apps]: read at first, then whenever an app says its Watch Next changed. */
     private suspend fun keepContinueWatching(apps: List<String>) {
+        // A hidden or uninstalled app leaves immediately, even when it was the last TV app.
+        continuing.update { row -> row.filter { it.packageName in apps } }
         if (apps.isEmpty()) return
         readWhenTold(onScreen, source.watchNextChanges, { source.trustsChanges }, CONTINUE_RECHECK_MS) {
-            continuing.value = source.continueWatching(apps)
-            source.hasPermission
+            val previous = continuing.value
+            val row = source.continueWatching(apps, previous)
+            // A removal during the read wins. Its notification will start a fresh read.
+            continuing.compareAndSet(previous, row) && source.hasPermission
         }
     }
 }

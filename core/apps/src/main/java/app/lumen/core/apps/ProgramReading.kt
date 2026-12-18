@@ -32,7 +32,7 @@ internal fun ContentResolver.readPrograms(
     table: ProgramTable,
     packageName: String,
     limit: Int,
-    hidden: (title: String?, place: String) -> Boolean = { _, _ -> false },
+    hidden: (title: String, place: String) -> Boolean = { _, _ -> false },
 ): List<Program> {
     // The provider rejects selections from apps without full EPG access; it filters by this parameter instead.
     val uri = table.uri.buildUpon().appendQueryParameter("package", packageName).build()
@@ -41,25 +41,44 @@ internal fun ContentResolver.readPrograms(
         TITLE, POSTER_URI, POSTER_ASPECT, THUMBNAIL_URI, THUMBNAIL_ASPECT, INTENT_URI, POSITION, DURATION,
         SEASON, EPISODE, table.rankColumn,
     ) + if (isWatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()
-    val cursor = query(uri, projection, null, null, null) ?: return emptyList()
-    return cursor.use { c ->
-        buildList {
-            while (c.moveToNext()) {
-                val art = landscapeArt(c)
-                if (art.isEmpty()) continue
-                val position = c.longOrZero(POSITION)
-                val duration = c.longOrZero(DURATION)
-                val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
-                val episode = episodeLabel(c.stringOrNull(SEASON), c.stringOrNull(EPISODE))
-                val type = if (isWatchNext) c.intOrNull(WATCH_NEXT_TYPE) else null
-                val caption = caption(type, position, duration, episode)
-                val title = c.stringOrNull(TITLE)
-                val place = placeOf(episode, position)
-                if (hidden(title, place)) continue
-                add(Program(title, art, c.longOrZero(table.rankColumn), c.stringOrNull(INTENT_URI), progress, caption.detail, caption.badge, type, place))
-            }
-        }.sortedByDescending { it.rank }.take(limit)
+    val cursor = query(uri, projection, null, null, null) ?: error("No cursor for $table")
+    return cursor.use { it.bestPrograms(table, limit, hidden) }
+}
+
+/** Keep only the best few rows. Equal ranks stay in provider order, including at the cutoff. */
+internal fun Cursor.bestPrograms(
+    table: ProgramTable,
+    limit: Int,
+    hidden: (String, String) -> Boolean,
+): List<Program> {
+    if (limit == 0) return emptyList()
+    val best = ArrayList<Program>(limit)
+    val rankIndex = getColumnIndex(table.rankColumn)
+    while (moveToNext()) {
+        val rank = if (rankIndex < 0 || isNull(rankIndex)) 0L else getLong(rankIndex)
+        // Once the row fills, most programs need no URI parsing, captions or other column reads.
+        if (best.size == limit && rank <= best.last().rank) continue
+        val program = readProgram(table, rank, hidden) ?: continue
+        if (best.size == limit) best.removeAt(best.lastIndex)
+        val before = best.indexOfFirst { it.rank < rank }
+        best.add(if (before < 0) best.size else before, program)
     }
+    return best
+}
+
+private fun Cursor.readProgram(table: ProgramTable, rank: Long, hidden: (String, String) -> Boolean): Program? {
+    val title = stringOrNull(TITLE)?.takeIf(String::isNotBlank) ?: return null
+    val art = landscapeArt(this)
+    if (art.isEmpty()) return null
+    val position = longOrZero(POSITION)
+    val episode = episodeLabel(stringOrNull(SEASON), stringOrNull(EPISODE))
+    val place = placeOf(episode, position)
+    if (hidden(title, place)) return null
+    val duration = longOrZero(DURATION)
+    val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
+    val type = if (table == ProgramTable.WatchNext) intOrNull(WATCH_NEXT_TYPE) else null
+    val caption = caption(type, position, duration, episode)
+    return Program(title, art, rank, stringOrNull(INTENT_URI), progress, caption.detail, caption.badge, type, place)
 }
 
 /** The art at [uri], from the web or from the app that published it. */

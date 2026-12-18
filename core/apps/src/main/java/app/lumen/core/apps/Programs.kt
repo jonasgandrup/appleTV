@@ -11,7 +11,7 @@ import android.net.Uri
 
 /** A program as read from the TV provider. */
 internal class Program(
-    val title: String?,
+    val title: String,
     /** Its landscape art, poster first, then thumbnail. Never empty. */
     val art: List<Uri>,
     val rank: Long,
@@ -25,9 +25,6 @@ internal class Program(
     /** Where the user is in it, as [placeOf] gives it. */
     val place: String,
 ) {
-    /** Differs whenever anything drawn on this program's tile would. */
-    val key: String get() = "$title|$detail|$badge|$progress|$intentUri|$art"
-
     /**
      * Started, the next episode of something that was, or a new episode of a show the user had caught
      * up on. A program with no stated type counts only if it's been started.
