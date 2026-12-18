@@ -1,0 +1,23 @@
+# Atrium's entry point and the first home composition.
+Lapp/lumen/launcher/LumenApplication;
+Lapp/lumen/launcher/MainActivity;
+Lapp/lumen/launcher/AppContainer;
+Lapp/lumen/feature/home/HomeViewModel;
+HSPLapp/lumen/launcher/LumenApplication;->onCreate()V
+HSPLapp/lumen/launcher/AppContainer;-><init>(**)V
+HSPLapp/lumen/launcher/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLapp/lumen/launcher/MainActivity;->onStart()V
+HSPLapp/lumen/launcher/LumenAppKt;->LumenApp(**)**
+HSPLapp/lumen/feature/home/HomeViewModel;-><init>(**)V
+HSPLapp/lumen/feature/home/HomeScreenKt;->HomeScreen(**)**
+HSPLapp/lumen/feature/home/HeroKt;->Backdrop(**)**
+HSPLapp/lumen/feature/home/HeroKt;->Hero(**)**
+
+# D-pad navigation, stage changes and program tiles.
+HPLapp/lumen/feature/home/AppRowsKt;->**(**)**
+HPLapp/lumen/feature/home/UpNextRowKt;->**(**)**
+HPLapp/lumen/feature/home/HomeTilesKt;->**(**)**
+HPLapp/lumen/feature/home/ProgramRows;->**(**)**
+HPLapp/lumen/core/apps/ProgramReadingKt;->**(**)**
+HPLapp/lumen/core/apps/ProgramTileLoader;->**(**)**
+HPLapp/lumen/core/designsystem/PixelBlurKt;->**(**)**

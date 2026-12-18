@@ -3,6 +3,7 @@
 # can be compared: it presses the same keys at the same pace and reads Android's own frame counts.
 #
 #   scripts/jank.sh [rounds]          Walks the home screen [rounds] times (default 3) and sums up each.
+#   scripts/jank.sh --as-installed 5  Leaves Android compilation alone and runs five rounds.
 #   scripts/jank.sh --by-hand         Counts frames while you use the TV yourself, until you press Enter.
 #   scripts/jank.sh --parse FILE      Sums up a saved `adb shell dumpsys gfxinfo app.lumen.launcher`.
 #
@@ -41,11 +42,16 @@ if [[ "$(adb get-state 2>/dev/null)" != "device" ]]; then
   exit 1
 fi
 
-echo "Build on the TV: $(adb shell dumpsys package "$PKG" | awk -F= '/versionName=/ { print $2; exit }')"
+echo "Build on the TV: $(adb shell dumpsys package "$PKG" | awk -F= '/versionName=/ { if (!seen++) print $2 }')"
 
-# Compiled ahead of time, as it would be after a day on the TV, so two builds are measured alike
-# rather than one of them running uncompiled just after it was installed.
-adb shell cmd package compile -m speed -f "$PKG" > /dev/null
+# Keep the existing fully compiled comparison by default. To test normal installs, avoid overriding
+# the device's current compilation state, which may include the app's Baseline Profile.
+if [[ "${1:-}" == "--as-installed" ]]; then
+  shift
+  echo "Compilation left as installed"
+else
+  adb shell cmd package compile -m speed -f "$PKG" > /dev/null
+fi
 
 # Brought to the front, and given time to read its rows, so their pictures are in place before counting.
 # Not force-stopped: that would also stop the Home Button service until it's turned on again.

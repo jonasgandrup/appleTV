@@ -197,6 +197,13 @@ the TV.
 - **Smoothness:** `scripts/jank.sh` walks the home screen the same way every time and prints how many
   frames were janky, so you can run it before and after a change on the same TV and compare.
   `scripts/jank.sh --by-hand` counts while you use the TV yourself.
+  Use `scripts/jank.sh --as-installed 5` to skip forced compilation for five rounds.
+  Keep the TV, permissions, installed apps, wallpaper and starting tile the same for both builds.
+  The release APK includes hand-written Baseline Profile rules for startup and navigation.
+  Actual compilation depends on Android and how the app was installed.
+- **Returning home** — Run `scripts/return-home.sh` to time five trips from Android Settings
+  back to Atrium. Android's activity start wait time excludes the remote and can end before
+  artwork is ready. This test leaves the Home Button service running.
 - **Screenshot:** `adb exec-out screencap -p > screen.png`
 - **Reset Atrium's settings:** `adb shell pm clear app.lumen.launcher`
 - **Custom font:** drop an `.ttf` into `core/designsystem/src/main/res/font/` and set `Family`
