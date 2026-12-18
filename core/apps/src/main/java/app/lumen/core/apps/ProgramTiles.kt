@@ -18,11 +18,17 @@ internal fun programTile(packageName: String, program: Program, art: ByteArray, 
         decodeArt(art, THUMB_WIDTH, THUMB_HEIGHT, upscale = true, minWidth = MIN_THUMB_WIDTH)
     } ?: return null
     program.progress?.let { drawProgress(thumbnail, it) }
-    val glow = thumbnail.scale(GLOW_WIDTH, GLOW_HEIGHT)
-    return program.tile(packageName, thumbnail.onGraphicsChip(), glow)
+    return program.finishTile(packageName, thumbnail, large)
 }
 
-internal fun Program.tile(packageName: String, thumbnail: Bitmap, glow: Bitmap) =
+internal fun Program.finishTile(packageName: String, thumbnail: Bitmap, large: Boolean): UpNextItem {
+    val glow = if (large) thumbnail.scale(GLOW_WIDTH, GLOW_HEIGHT) else null
+    // Scaling to the same size can return the source. Keep that bitmap readable for the backdrop.
+    val display = if (glow === thumbnail) thumbnail else thumbnail.onGraphicsChip()
+    return tile(packageName, display, glow)
+}
+
+internal fun Program.tile(packageName: String, thumbnail: Bitmap, glow: Bitmap?) =
     UpNextItem(packageName, title, thumbnail, glow, detail, badge, intentUri, place, art, progress)
 
 /** The image's width if it's landscape, else null. Reads only its header. */

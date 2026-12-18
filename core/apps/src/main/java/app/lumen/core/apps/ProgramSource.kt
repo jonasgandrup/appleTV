@@ -64,11 +64,11 @@ class UpNextItem(
     val title: String,
     /**
      * Tile art with the progress bar drawn in: 16:9, sized for the row it's shown in. Kept on the graphics
-     * chip where it can be, so its pixels can't be read; use [glow] for that.
+     * chip where it can be, so its pixels may be unreadable.
      */
     val thumbnail: Bitmap,
-    /** A small copy of [thumbnail] whose pixels can be read, for the stage's colors. */
-    val glow: Bitmap,
+    /** Only the top shelf lights the stage. Continue Watching needs no second copy. */
+    val glow: Bitmap?,
     /**
      * Where the user is, like "S3, E4 · 23 min left", or why an episode not yet started is here, like
      * "New Episode · S2, E1", leaving out whatever the app didn't say.

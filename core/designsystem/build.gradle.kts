@@ -9,4 +9,5 @@ dependencies {
     api(project(":core:wallpaper"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    testImplementation(libs.junit)
 }

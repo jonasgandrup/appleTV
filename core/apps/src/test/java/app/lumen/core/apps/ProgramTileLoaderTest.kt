@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -121,6 +122,20 @@ class ProgramTileLoaderTest {
         val row = offline.load(listOf("a" to next), first.items, large = false)
         assertFalse(row.complete)
         assertTrue(row.items.isEmpty())
+    }
+
+    @Test
+    fun `only the top shelf keeps a readable bitmap for the backdrop`() {
+        val small = show().finishTile("a", bitmap, large = false)
+        assertNull(small.glow)
+        assertFalse(small.thumbnail.isRecycled)
+
+        val exactSize = Bitmap.createBitmap(192, 108, Bitmap.Config.ARGB_8888)
+        val large = show().finishTile("a", exactSize, large = true)
+        val glow = requireNotNull(large.glow)
+        assertFalse(glow.isRecycled)
+        assertEquals(192, glow.width)
+        assertEquals(108, glow.height)
     }
 
     private fun show(
