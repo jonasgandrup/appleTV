@@ -1,6 +1,7 @@
 package app.lumen.core.system
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
 import app.lumen.core.settings.SettingsRepository
@@ -30,7 +32,7 @@ import kotlinx.coroutines.launch
  *
  * It also makes holding Home open Control Center, as holding the TV button does on tvOS. Apps can't
  * see the Home key themselves, so this is the only place that can tell a hold from a press. Of all
- * keys it sees it takes only Home, and passes a quick press on as an ordinary Home.
+ * keys it sees it takes only Home, and sends a quick press straight to Atrium.
  */
 class HomeOverrideService : AccessibilityService() {
 
@@ -39,20 +41,28 @@ class HomeOverrideService : AccessibilityService() {
     @Volatile
     private var enabled = true
     private var lastRedirect = 0L
-    /** The last thing in front other than the stock home, which Home always passes through first. */
+    /** The last app in front, excluding transient overlays and the stock home. */
     private var lastApp: String? = null
     private val handler = Handler(Looper.getMainLooper())
     /** The stock home appeared again too soon after a redirect, as a second quick press of Home makes it do. */
     private val redirectLater = Runnable { if (enabled && !HomeOverride.isSuspended()) redirect() }
+    private var homeDeadline: Long? = null
     private var homeHeld = false
     private val onHomeHeld = Runnable {
+        if (homeDeadline == null || homeHeld || !enabled) return@Runnable
         homeHeld = true
+        handler.removeCallbacks(redirectLater)
         runCatching { startActivity(HomeOverride.lumenHomeIntent(this).putExtra(HomeOverride.EXTRA_CONTROL_CENTER, true)) }
     }
 
     /** A Sleep Timer has nothing left to do once the TV sleeps by itself. */
     private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = SleepTimer.cancel()
+        override fun onReceive(context: Context, intent: Intent) {
+            SleepTimer.cancel()
+            cancelHomePress()
+            handler.removeCallbacks(redirectLater)
+            lastRedirect = 0L
+        }
     }
 
     override fun onServiceConnected() {
@@ -62,7 +72,10 @@ class HomeOverrideService : AccessibilityService() {
             SettingsRepository(this@HomeOverrideService).settings
                 .map { it.homeOverride }
                 .distinctUntilChanged()
-                .collect { enabled = it }
+                .collect {
+                    enabled = it
+                    if (!it) cancelHomePress()
+                }
         }
     }
 
@@ -91,28 +104,55 @@ class HomeOverrideService : AccessibilityService() {
         redirect()
     }
 
-    private fun redirect() {
-        lastRedirect = SystemClock.elapsedRealtime()
+    private fun redirect(direct: Boolean = false): Boolean {
+        handler.removeCallbacks(redirectLater)
         val fromApp = lastApp != null && lastApp != packageName
-        runCatching { startActivity(HomeOverride.lumenHomeIntent(this).putExtra(HomeOverride.EXTRA_FROM_APP, fromApp)) }
+        val home = HomeOverride.lumenHomeIntent(this).putExtra(HomeOverride.EXTRA_FROM_APP, fromApp)
+        return runCatching {
+            // Keep the native tile zoom on launch. On return, skip the intermediate
+            // Google TV window and let Android scale and fade the existing windows.
+            val options = if (direct && fromApp) {
+                ActivityOptions.makeCustomAnimation(this, R.anim.return_home, R.anim.leave_app).toBundle()
+            } else null
+            startActivity(home, options)
+            lastRedirect = SystemClock.elapsedRealtime()
+        }.isSuccess
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_HOME || !enabled) return false
         when (event.action) {
-            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
-                homeHeld = false
-                handler.postDelayed(onHomeHeld, HOME_HOLD_MS)
+            KeyEvent.ACTION_DOWN -> {
+                // Use the remote's clock. A busy main thread can deliver both events together.
+                if (homeDeadline == null || (event.repeatCount == 0 && !event.isLongPress)) {
+                    cancelHomePress()
+                    val deadline = event.downTime + ViewConfiguration.getLongPressTimeout()
+                    homeDeadline = deadline
+                    handler.postAtTime(onHomeHeld, deadline)
+                }
+                if (event.isLongPress) onHomeHeld.run()
             }
             KeyEvent.ACTION_UP -> {
-                handler.removeCallbacks(onHomeHeld)
-                if (!homeHeld) performGlobalAction(GLOBAL_ACTION_HOME)
+                val deadline = homeDeadline ?: return true
+                if (!event.isCanceled) {
+                    if (event.eventTime >= deadline) onHomeHeld.run()
+                    if (!homeHeld && (HomeOverride.isSuspended() || !redirect(direct = true))) {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                }
+                cancelHomePress()
             }
         }
         return true
     }
 
-    override fun onInterrupt() = Unit
+    private fun cancelHomePress() {
+        handler.removeCallbacks(onHomeHeld)
+        homeDeadline = null
+        homeHeld = false
+    }
+
+    override fun onInterrupt() = cancelHomePress()
 
     override fun onDestroy() {
         if (instance === this) instance = null
@@ -132,7 +172,6 @@ class HomeOverrideService : AccessibilityService() {
         internal fun sleep(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) ?: false
 
         private const val DEBOUNCE_MS = 750L
-        private const val HOME_HOLD_MS = 500L
 
         /** Overlays that appear on top of other apps and shouldn't end a suspension. */
         private val TRANSIENT_PACKAGES = setOf("com.android.systemui", "android")

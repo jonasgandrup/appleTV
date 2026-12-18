@@ -4,7 +4,6 @@ import android.text.format.DateFormat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -38,7 +37,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -154,6 +153,8 @@ fun AppTile(
     focusScale: Float = FOCUS_SCALE,
     /** A word or two on the art, like "New Episode", in the corner where a program's progress bar starts. */
     badge: String? = null,
+    /** Disable when the parent caches the entire strip, to avoid keeping two copies. */
+    cacheArtwork: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
@@ -165,14 +166,14 @@ fun AppTile(
     // Focus moving on in the middle of a nudge takes over from it.
     LaunchedEffect(focused) {
         if (focused) return@LaunchedEffect
-        launch { nudgeX.animateTo(0f, settle) }
-        launch { nudgeY.animateTo(0f, settle) }
+        if (nudgeX.isRunning || nudgeX.value != 0f) launch { nudgeX.animateTo(0f, settle) }
+        if (nudgeY.isRunning || nudgeY.value != 0f) launch { nudgeY.animateTo(0f, settle) }
     }
     // Wiggles for as long as the tile is lifted in Edit Home Screen, as on tvOS.
     val wiggle = remember { Animatable(0f) }
     LaunchedEffect(lifted) {
         if (!lifted) {
-            wiggle.animateTo(0f, tween(WIGGLE_MS))
+            if (wiggle.value != 0f) wiggle.animateTo(0f, tween(WIGGLE_MS))
             return@LaunchedEffect
         }
         while (true) {
@@ -189,18 +190,7 @@ fun AppTile(
         animationSpec = if (pressed) PressSpec else FocusSpring,
         label = "tileScale",
     )
-    // Only the focused tile casts a shadow: across a whole screen of tiles they add up on the Chromecast.
-    // Read only inside the layer below, so animating it doesn't recompose the tile every frame.
-    val elevation = animateDpAsState(
-        when {
-            translucent -> 0.dp
-            lifted -> 36.dp
-            focused -> 24.dp
-            else -> 0.dp
-        },
-        tween(250),
-        label = "tileElevation",
-    )
+    // The highlight and shadow rise together. No separate animation for the shadow.
     val focusAlpha by animateFloatAsState(if (focused) 1f else 0f, tween(220), label = "tileFocus")
     val shape = RoundedCornerShape(LumenDimens.TileCorner)
 
@@ -239,26 +229,37 @@ fun AppTile(
                     translationX = nudgeX.value * NUDGE.toPx()
                     translationY = nudgeY.value * NUDGE.toPx()
                     rotationZ = wiggle.value
-                    shadowElevation = elevation.value.toPx()
+                    shadowElevation = when {
+                        translucent -> 0f
+                        lifted -> 36.dp.toPx()
+                        else -> 24.dp.toPx() * focusAlpha
+                    }
                     this.shape = shape
                     clip = true
+                    // Cache the finished artwork and rim while the tile is moving with
+                    // its row. Keep the live vector details when focus enlarges it.
+                    compositingStrategy = if (cacheArtwork && focusAlpha == 0f && !lifted) {
+                        CompositingStrategy.Offscreen
+                    } else CompositingStrategy.Auto
                 }
-                .drawWithContent {
-                    drawContent()
-                    // A soft light above the glass while focused, sliding as the tile is nudged.
-                    if (focusAlpha > 0f) {
-                        drawRect(
-                            Brush.radialGradient(
-                                listOf(Color.White.copy(alpha = 0.16f * focusAlpha), Color.Transparent),
-                                center = Offset(
-                                    size.width * (0.3f - nudgeX.value * 0.35f),
-                                    size.height * (-0.1f - nudgeY.value * 0.35f),
-                                ),
-                                radius = size.width * 0.75f,
-                            ),
-                        )
+                .drawWithCache {
+                    // Moving focus only changes intensity. Rebuild the gradients
+                    // when the tile changes size or a nudge moves its highlight.
+                    val rim = glassRimBrush(size)
+                    val light = Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(
+                            size.width * (0.3f - nudgeX.value * 0.35f),
+                            size.height * (-0.1f - nudgeY.value * 0.35f),
+                        ),
+                        radius = size.width * 0.75f,
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        val intensity = focusAlpha
+                        if (intensity > 0f) drawRect(light, alpha = intensity)
+                        drawGlassRim(LumenDimens.TileCorner, 0.2f + 0.7f * intensity, rim)
                     }
-                    drawGlassRim(LumenDimens.TileCorner, strength = 0.2f + 0.7f * focusAlpha)
                 },
         ) {
             Image(
@@ -266,7 +267,8 @@ fun AppTile(
                 contentDescription = label,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.High,
+                // Only the enlarged tile needs the more expensive resampling.
+                filterQuality = if (focused || lifted) FilterQuality.High else FilterQuality.Low,
             )
             // Inside the tile's layer, so it grows with focus as if it were part of the art.
             badge?.let {

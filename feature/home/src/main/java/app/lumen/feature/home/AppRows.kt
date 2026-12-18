@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +47,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -115,6 +118,9 @@ internal fun AppRow(
                 .padding(horizontal = LumenDimens.SafeHorizontal - ShelfGlassOutset)
                 .wrapContentWidth(Alignment.Start)
                 .width(glassWidth)
+                // The lens samples a new position during each move. Record
+                // only the glass again, independently of the app row.
+                .graphicsLayer()
                 .liquidGlass(LumenDimens.GlassCorner, tint = LumenColors.GlassTintClear, clear = true),
         )
         LazyRow(
@@ -167,13 +173,23 @@ internal fun AppGrid(
     lifted: HomeItem? = null,
     firstTileFocus: FocusRequester? = null,
     settingsFocus: FocusRequester? = null,
+    deferLowerRows: Boolean = false,
 ) {
+    // When launching on the dock only the first grid row can be visible or
+    // receive the first Down. Attach the rest after that first frame. Restored
+    // positions, folders and launches into an empty dock need all rows at once.
+    var complete by remember { mutableStateOf(!deferLowerRows || tiles.size <= LumenDimens.TilesPerRow) }
+    if (!complete) LaunchedEffect(Unit) {
+        withFrameNanos { }
+        complete = true
+    }
+    val visibleTiles = if (complete) tiles else tiles.take(LumenDimens.TilesPerRow)
     Layout(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = LumenDimens.SafeHorizontal, vertical = RowVerticalPadding),
         content = {
-            tiles.forEachIndexed { index, tile ->
+            visibleTiles.forEachIndexed { index, tile ->
                 key(tile.key) {
                     val first = if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier
                     when (tile) {

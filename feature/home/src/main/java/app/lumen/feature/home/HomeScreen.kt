@@ -1,29 +1,20 @@
 package app.lumen.feature.home
 
-import androidx.compose.runtime.getValue
 import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.activity.compose.ReportDrawnWhen
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,12 +22,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,8 +43,6 @@ import app.lumen.core.designsystem.rememberFrostedWallpaper
 import app.lumen.core.settings.Wallpaper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
 
 /** The dock, plus a peek of what's below it, as on tvOS, where the tops of the next row hint at more. */
 private val ShelfAreaHeight = LumenDimens.TileHeight + LumenDimens.DockInset * 2 + 36.dp
@@ -65,17 +50,6 @@ private val ShelfAreaHeight = LumenDimens.TileHeight + LumenDimens.DockInset * 2
 private val ContinuePeekLift = 15.dp
 /** Drops it a little once browsing, for air between the dock and its heading. */
 private val ContinueBrowseDrop = 10.dp
-private const val CONTINUE_KEY = "continue"
-private const val GRID_KEY = "grid"
-
-/** How much of the item with [key] is inside the viewport, 0..1. Read it in a draw or layer block to stay out of composition. */
-private fun LazyListState.visibleFraction(key: Any): Float {
-    val item = layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return 0f
-    if (item.size == 0) return 1f
-    val top = maxOf(item.offset, layoutInfo.viewportStartOffset)
-    val bottom = minOf(item.offset + item.size, layoutInfo.viewportEndOffset)
-    return ((bottom - top).toFloat() / item.size).coerceIn(0f, 1f)
-}
 
 @Composable
 fun HomeScreen(
@@ -86,13 +60,18 @@ fun HomeScreen(
     onOpenSettings: (Rect) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val ui = rememberHomeScreenState()
+    ReportDrawnWhen { ui.initialFocusDone }
+    // Never compose a false empty shelf, grid or default wallpaper during the first scan.
+    if (state.loading) {
+        Box(Modifier.fillMaxSize().background(LumenColors.Background))
+        return
+    }
     val context = LocalContext.current
     val sounds = LocalUiSounds.current
-    val ui = rememberHomeScreenState()
     val editor = ui.editor
     val device = rememberDeviceSnapshot(context)
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
-    val profilePicture by produceState<ImageBitmap?>(null) { value = viewModel.profilePicture()?.asImageBitmap() }
 
     // The hero follows focus, falling back to the first pinned app (and dropping apps that were
     // hidden or uninstalled since they were focused).
@@ -103,7 +82,7 @@ fun HomeScreen(
                 ?: state.allApps.firstOrNull()
         }
     }
-    val shelfArt = rememberShelfArt(hero, state.settings.ambientBackdrop, state.settings.removedPrograms, viewModel)
+    val shelfArt = rememberShelfArt(hero, state.settings.ambientBackdrop, state.settings.removedPrograms, viewModel, ui)
     // The focused app's own art, once it has arrived; the last app's stays out of it until then.
     val heroArt = remember { derivedStateOf { shelfArt.value?.takeIf { it.packageName == hero.value?.packageName } } }
     // An app with only thumbnails lights the stage with the one in focus, or else its first.
@@ -171,8 +150,8 @@ fun HomeScreen(
         viewModel.saveArrangement(newDock, newGrid)
     }
 
-    ContinueWatchingRefresh(viewModel, state.allApps, state.settings.removedPrograms)
-    ShelfPrefetch(viewModel, state.favorites, enabled = state.settings.ambientBackdrop)
+    ContinueWatchingRefresh(viewModel, state.allApps, state.settings.removedPrograms, ui)
+    ShelfPrefetch(viewModel, ui, state.favorites, enabled = state.settings.ambientBackdrop)
     HomeFocusEffects(
         ui = ui,
         state = state,
@@ -200,14 +179,20 @@ fun HomeScreen(
             // nothing has to be laid out again on every frame of the move. Everything that moves with the rows
             // reads this one animation, so they all move as one.
             val stageHeight = maxHeight - ShelfAreaHeight - LumenDimens.SafeVertical
-            val below = animateFloatAsState(if (ui.browsingBelow) 1f else 0f, BrowseSpec, label = "below")
+            val motion = ui.motion
+            AnimateBrowse(ui)
+            val below = motion.position.asState()
+            val stageAlpha = motion.stage.asState()
+            // Prepare the shelf as soon as focus returns, before the first visible
+            // fade frame. On the way down it stays placed through the last frame.
+            val placeStage = remember(ui) { derivedStateOf { !ui.browsingBelow || stageAlpha.value > 0f } }
 
             StageBackdrop(
                 hero = hero,
                 wallpaper = state.settings.wallpaper,
                 ambient = state.settings.ambientBackdrop,
                 glow = stageGlow,
-                below = ui.browsingBelow,
+                below = motion.frost.asState(),
                 frost = ui.liveFrost,
             )
 
@@ -215,105 +200,89 @@ fun HomeScreen(
                 StageTitle(
                     hero = hero,
                     shelfArt = shelfArt,
-                    visible = !ui.browsingBelow && !editor.editing,
                     firstRowTile = ui.recommendationsFirstTile,
                     onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
                     onRecommendationFocused = { ui.focusedRecommendation.value = it },
-                    modifier = Modifier.fillMaxWidth().height(stageHeight),
+                    modifier = Modifier.fillMaxWidth().height(stageHeight)
+                        .stageVisibility(stageAlpha, placeStage, hidden = editor.editing),
                 )
 
-                LazyColumn(
-                    state = ui.listState,
-                    modifier = Modifier
+                // Three sections, all already measured together on a TV. Keep the dock
+                // and program row attached so scrolling never has to rebuild them.
+                Column(
+                    Modifier
                         .fillMaxSize()
-                        .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() },
-                    // Scrolling up to the screen's edge rather than clipping short of it.
-                    contentPadding = PaddingValues(top = LumenDimens.SafeVertical, bottom = 48.dp),
+                        .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() }
+                        .homeScroll(ui.scroll)
+                        .padding(top = LumenDimens.SafeVertical, bottom = 48.dp),
                 ) {
-                    item(key = SHELF_KEY) {
-                        if (dock.isEmpty()) {
-                            EmptyShelf()
-                        } else {
-                            AppRow(
-                                apps = dock,
-                                actions = dockActions,
-                                lifted = (editor.lifted as? HomeItem.App)?.app,
-                                firstTileFocus = ui.firstFocus,
-                                modifier = Modifier
-                                    .onFocusChanged {
-                                        ui.dockHasFocus = it.hasFocus
-                                        if (it.hasFocus) ui.browsingBelow = false
-                                    }
-                                    // Fades as it scrolls under the top edge, rather than leaving a strip of empty glass there.
-                                    // Each piece faded in place, sparing the GPU an offscreen copy of the whole row on every frame of a scroll.
-                                    .graphicsLayer {
-                                        alpha = ui.listState.visibleFraction(SHELF_KEY).let { ((it - 0.45f) / 0.35f).coerceIn(0f, 1f) }
-                                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                                    },
-                            )
-                        }
-                    }
-                    if (continueWatching.isNotEmpty() && !editor.active) {
-                        item(key = CONTINUE_KEY) {
-                            UpNextRow(
-                                items = continueWatching,
-                                heading = "Continue Watching",
-                                firstTile = ui.continueFirstTile,
-                                onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
-                                appName = { pkg -> state.allApps.find { it.packageName == pkg }?.label },
-                                headingAlpha = { below.value },
-                                modifier = Modifier
-                                    .graphicsLayer { translationY = below.value * ContinueBrowseDrop.toPx() - (1f - below.value) * ContinuePeekLift.toPx() }
-                                    .padding(top = 4.dp, bottom = 4.dp)
-                                    .onFocusChanged {
-                                        ui.continueHasFocus = it.hasFocus
-                                        if (it.hasFocus) ui.browsingBelow = true
-                                    },
-                            )
-                        }
-                    }
-                    item(key = GRID_KEY) {
-                        AppGrid(
-                            tiles = gridTiles,
-                            actions = gridActions,
-                            onOpenSettings = { tile ->
-                                viewModel.lastFocusKey = SETTINGS_FOCUS_KEY
-                                onOpenSettings(tile)
-                            },
-                            lifted = editor.lifted,
-                            firstTileFocus = if (dock.isEmpty()) ui.firstFocus else null,
-                            settingsFocus = ui.settingsFocus,
-                            modifier = Modifier.onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
+                    if (dock.isEmpty()) {
+                        EmptyShelf()
+                    } else {
+                        AppRow(
+                            apps = dock,
+                            actions = dockActions,
+                            lifted = (editor.lifted as? HomeItem.App)?.app,
+                            firstTileFocus = ui.firstFocus,
+                            modifier = Modifier
+                                .onFocusChanged {
+                                    ui.dockHasFocus = it.hasFocus
+                                    if (it.hasFocus) ui.browsingBelow = false
+                                }
+                                // Fades as it scrolls under the top edge, rather than leaving a strip of empty glass there.
+                                // Each piece faded in place, sparing the GPU an offscreen copy of the whole row on every frame of a scroll.
+                                .graphicsLayer {
+                                    val hidden = (ui.scroll.value - LumenDimens.SafeVertical.toPx()) / size.height
+                                    alpha = ((0.55f - hidden) / 0.35f).coerceIn(0f, 1f)
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                                },
                         )
                     }
+                    if (continueWatching.isNotEmpty() && !editor.active) {
+                        UpNextRow(
+                            items = continueWatching,
+                            heading = "Continue Watching",
+                            firstTile = ui.continueFirstTile,
+                            onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
+                            appName = { pkg -> state.allApps.find { it.packageName == pkg }?.label },
+                            headingAlpha = { below.value },
+                            modifier = Modifier
+                                .graphicsLayer { translationY = below.value * ContinueBrowseDrop.toPx() - (1f - below.value) * ContinuePeekLift.toPx() }
+                                .padding(top = 4.dp, bottom = 4.dp)
+                                .onFocusChanged {
+                                    ui.continueHasFocus = it.hasFocus
+                                    if (it.hasFocus) ui.browsingBelow = true
+                                },
+                        )
+                    }
+                    AppGrid(
+                        tiles = gridTiles,
+                        actions = gridActions,
+                        onOpenSettings = { tile ->
+                            viewModel.lastFocusKey = SETTINGS_FOCUS_KEY
+                            onOpenSettings(tile)
+                        },
+                        lifted = editor.lifted,
+                        firstTileFocus = if (dock.isEmpty()) ui.firstFocus else null,
+                        settingsFocus = ui.settingsFocus,
+                        deferLowerRows = remember(ui) {
+                            dock.isNotEmpty() && !ui.browsingBelow && ui.openFolderId == null && viewModel.lastFocusKey == null
+                        },
+                        modifier = Modifier.onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
+                    )
                 }
             }
 
             // The top-right corner, on the stage only: the clock opens Control Center. Settings is a tile at the grid's end, as on tvOS.
             if (state.settings.showClock) {
-                AnimatedVisibility(
-                    visible = !ui.browsingBelow,
-                    enter = EnterTransition.None,
-                    exit = ExitTransition.None,
-                    modifier = Modifier
+                Box(
+                    Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = LumenDimens.SafeVertical, end = LumenDimens.SafeHorizontal),
+                        .padding(top = LumenDimens.SafeVertical, end = LumenDimens.SafeHorizontal)
+                        .stageVisibility(stageAlpha, placeStage)
+                        .graphicsLayer { alpha = if (ui.controlCenterOpen) 0f else 1f },
                 ) {
-                    // Faded here rather than with fadeIn and fadeOut, which would copy it offscreen on every frame
-                    // of the rows sliding, the busiest moment there is.
-                    val clockAlpha = transition.animateFloat(
-                        transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 150) },
-                        label = "clockAlpha",
-                    ) { if (it == EnterExitState.Visible) 1f else 0f }
-                    Box(
-                        Modifier.graphicsLayer {
-                            // Control Center shows the time in this same spot. Kept in place, so focus can come back to it.
-                            alpha = if (ui.controlCenterOpen) 0f else clockAlpha.value
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                        },
-                    ) {
-                        HomeClock(device, onClick = { ui.controlCenterOpen = true })
-                    }
+                    HomeClock(device, onClick = { ui.controlCenterOpen = true })
                 }
             }
 
@@ -330,7 +299,7 @@ fun HomeScreen(
                 )
             }
 
-            HomeOverlays(ui, state, viewModel, device, profilePicture, openFolder, folderActions, shelfDock)
+            HomeOverlays(ui, state, viewModel, device, openFolder, folderActions, shelfDock)
         }
     }
 }
@@ -342,7 +311,7 @@ private fun StageBackdrop(
     wallpaper: Wallpaper,
     ambient: Boolean,
     glow: State<Bitmap?>,
-    below: Boolean,
+    below: State<Float>,
     frost: LiveFrost,
 ) {
     Backdrop(
@@ -358,7 +327,6 @@ private fun StageBackdrop(
 private fun StageTitle(
     hero: State<AppInfo?>,
     shelfArt: State<ShelfArt?>,
-    visible: Boolean,
     firstRowTile: FocusRequester,
     onProgramOptions: (UpNextItem, Rect) -> Unit,
     onRecommendationFocused: (UpNextItem) -> Unit,
@@ -367,7 +335,6 @@ private fun StageTitle(
     val app = hero.value
     Hero(
         shelfArt = shelfArt.value?.takeIf { it.packageName == app?.packageName },
-        visible = visible,
         firstRowTile = firstRowTile,
         onProgramOptions = onProgramOptions,
         onRecommendationFocused = onRecommendationFocused,

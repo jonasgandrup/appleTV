@@ -8,11 +8,17 @@ import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.designsystem.UiSounds
 import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
+import app.lumen.feature.home.homeCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class LumenApplication : Application() {
@@ -35,7 +41,18 @@ class AppContainer(context: Context) {
     val launcher = AppLauncher(context)
     val topShelf = TopShelfRepository(context)
     val wallpapers = WallpaperLibrary(context)
-    val sounds by lazy { UiSounds(context) }
+    val home = homeCatalog(apps, settings, topShelf, scope)
+
+    // SoundPool creation and WAV generation can both block. Build once on IO
+    // and publish only the ready pool, respecting the user's sound preference.
+    private val soundPool by lazy { UiSounds(context) }
+    val sounds = home.map { !it.loading && it.settings.navigationSounds }
+        .distinctUntilChanged()
+        .map { enabled -> if (enabled) soundPool else null }
+        .flowOn(Dispatchers.IO)
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    private val power = context.getSystemService(android.os.PowerManager::class.java)
     private var releaseRows: Job? = null
 
     /**
@@ -54,7 +71,8 @@ class AppContainer(context: Context) {
         if (asleep) return
         releaseRows = scope.launch {
             delay(ROWS_KEPT_WHILE_HIDDEN_MS)
-            topShelf.releaseRows()
+            // Some TVs deliver onStop before PowerManager reports standby.
+            if (power.isInteractive) topShelf.releaseRows()
         }
     }
 

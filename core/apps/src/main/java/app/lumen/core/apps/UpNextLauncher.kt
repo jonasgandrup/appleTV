@@ -30,9 +30,7 @@ private fun openProgram(context: Context, packageName: String, intentUri: String
             null
         }
     }
-    val pm = context.packageManager
-    val fallback = pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName)
-    for (intent in listOfNotNull(deepLink, fallback)) {
+    fun launch(intent: Intent): Boolean {
         try {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
             return true
@@ -41,8 +39,13 @@ private fun openProgram(context: Context, packageName: String, intentUri: String
         } catch (e: SecurityException) {
             Log.w(TAG, "Can't open $intent", e)
         }
+        return false
     }
-    return false
+    // Avoid two package-manager round trips on the UI thread when the link works.
+    if (deepLink != null && launch(deepLink)) return true
+    val pm = context.packageManager
+    val fallback = pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName)
+    return fallback != null && launch(fallback)
 }
 
 private const val TAG = "UpNext"

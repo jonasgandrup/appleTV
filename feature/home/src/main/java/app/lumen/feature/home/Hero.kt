@@ -14,17 +14,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,11 +33,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -59,13 +59,13 @@ import app.lumen.core.designsystem.blurred
 import app.lumen.core.designsystem.renderGradient
 import app.lumen.core.settings.GradientPreset
 import app.lumen.core.settings.Wallpaper
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /**
  * What sits on the stage above the dock: the focused app's row of programs, as tvOS's Top Shelf
@@ -75,13 +75,12 @@ import kotlin.math.roundToInt
 @Composable
 internal fun Hero(
     shelfArt: ShelfArt?,
-    visible: Boolean,
     firstRowTile: FocusRequester,
     onProgramOptions: (UpNextItem, Rect) -> Unit,
     onRecommendationFocused: (UpNextItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val wanted = shelfArt?.takeIf { visible && it.recommendations.isNotEmpty() }
+    val wanted = shelfArt?.takeIf { it.recommendations.isNotEmpty() }
     // Another app's row waits for focus to rest a moment, so gliding along the dock doesn't build and
     // throw away a row of large tiles for every app passed, and the work of building one stays out of
     // the first frames of the move. The same app's row, coming back or refreshed, shows at once.
@@ -92,9 +91,12 @@ internal fun Hero(
         shown = wanted
         if (wanted != null) lastShown[0] = wanted.packageName
     }
+    if (wanted == null && lastShown[0] == null) {
+        Spacer(modifier)
+        return
+    }
     Box(modifier) {
-        // Keyed by app, so one app's row fades out as the next one's fades in, and gone entirely
-        // while browsing below, so focus can't land in it from the grid.
+        // Keyed by app. The parent keeps this row measured while browsing below.
         AnimatedContent(
             // The last app's row goes at once, rather than waiting with the next.
             targetState = shown?.takeIf { it.packageName == wanted?.packageName },
@@ -106,7 +108,7 @@ internal fun Hero(
         ) { target ->
             // Down into the space the list leaves above the dock's glass, so the row sits right over it.
             if (target != null) {
-                // Faded here, as fadeIn and fadeOut would draw both whole rows into offscreen buffers on every move along the dock.
+                // Keep the row fade outside its artwork cache.
                 val rowAlpha = transition.animateFloat(
                     transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 150) },
                     label = "rowAlpha",
@@ -120,6 +122,7 @@ internal fun Hero(
                     tileWidth = LumenDimens.ShelfRowTileWidth,
                     tileHeight = LumenDimens.ShelfRowTileHeight,
                     focusScale = SHELF_ROW_FOCUS_SCALE,
+                    cacheRow = true,
                     modifier = Modifier
                         .offset(y = LumenDimens.SafeVertical - 6.dp)
                         .graphicsLayer {
@@ -147,16 +150,23 @@ private const val ROW_SETTLE_MS = 100L
  * change what's on the stage.
  */
 @Composable
-internal fun rememberShelfArt(hero: State<AppInfo?>, enabled: Boolean, removedPrograms: Map<String, String>, viewModel: HomeViewModel): State<ShelfArt?> {
+internal fun rememberShelfArt(
+    hero: State<AppInfo?>,
+    enabled: Boolean,
+    removedPrograms: Map<String, String>,
+    viewModel: HomeViewModel,
+    ui: HomeScreenState,
+): State<ShelfArt?> {
     val art = remember { mutableStateOf<ShelfArt?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(enabled, removedPrograms) {
+    LaunchedEffect(enabled, removedPrograms, ui) {
         snapshotFlow { hero.value?.takeIf { enabled } }
             .distinctUntilChangedBy { it?.packageName }
             .collectLatest { app ->
                 art.value = app?.let(viewModel::cachedShelfArt)
                 if (app == null) return@collectLatest
                 delay(SHELF_ART_SETTLE_MS)
+                if (art.value != null) ui.awaitIdleForRefresh()
                 // Taken before reading, so a change that lands during the read is read again.
                 val readAt = viewModel.programChanges.value
                 art.value = viewModel.shelfArt(app)
@@ -165,9 +175,10 @@ internal fun rememberShelfArt(hero: State<AppInfo?>, enabled: Boolean, removedPr
                 while (retries-- > 0 && viewModel.shelfArtIncomplete(app)) {
                     delay(SHELF_ART_RETRY_MS)
                     lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                    ui.awaitIdleForRefresh()
                     art.value = viewModel.refreshShelfArt(app)
                 }
-                val readable = viewModel.canReadPrograms
+                val readable = viewModel.canReadPrograms()
                 readWhenTold(
                     lifecycle,
                     viewModel.programChanges,
@@ -175,10 +186,11 @@ internal fun rememberShelfArt(hero: State<AppInfo?>, enabled: Boolean, removedPr
                     SHELF_ART_RECHECK_MS,
                     readAt = if (readable) readAt else NOTHING_READ,
                 ) {
+                    ui.awaitIdleForRefresh()
                     // Until the provider's word can be relied on, any app's row may be out of date by now.
                     if (!viewModel.trustsProgramChanges) viewModel.expireShelfArt()
                     art.value = viewModel.refreshShelfArt(app)
-                    viewModel.canReadPrograms
+                    viewModel.canReadPrograms()
                 }
             }
     }
@@ -208,10 +220,9 @@ internal fun Backdrop(
     app: AppInfo?,
     /** A thumbnail whose color lights the stage. */
     glow: Bitmap?,
-    below: Boolean,
+    below: State<Float>,
     frost: LiveFrost,
 ) {
-    val belowAmount by animateFloatAsState(if (below) 1f else 0f, tween(450), label = "below")
     val preset = (wallpaper as? Wallpaper.Gradient)?.preset
     val art = app?.art
     val accent = app?.accentColor
@@ -237,7 +248,7 @@ internal fun Backdrop(
             val clear = opaque
             val background = opaque?.backgroundFrosted()
             // Starts handing the pictures to the graphics chip now, rather than on the frame that first shows them.
-            listOfNotNull(baked, clear, background).forEach(Bitmap::prepareToDraw)
+            listOfNotNull(baked, background).forEach(Bitmap::prepareToDraw)
             Triple(baked.asImageBitmap(), clear?.asImageBitmap(), background?.asImageBitmap())
         }.also { recent[key] = it }
         val opaque = !next.hasAlpha
@@ -258,21 +269,50 @@ internal fun Backdrop(
         coversWallpaper = opaque
     }
 
-    Box(Modifier.fillMaxSize().background(LumenColors.Background)) {
+    // Crossfade the small blurred images at source resolution. Only the result needs
+    // to cover the screen. A full-size photo wallpaper stays outside this layer.
+    val stage = rememberGraphicsLayer()
+    val blend = remember { StageBlend() }
+    Box(Modifier.fillMaxSize()) {
         if (wallpaper is Wallpaper.Image && !coversWallpaper) WallpaperBackground(wallpaper, Modifier.fillMaxSize())
         Spacer(
-            Modifier.fillMaxSize().drawBehind {
-                val stretched = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                val frosted = frost.background
-                // Once fully frosted the sharp stage is hidden, so the GPU is spared it.
-                if (belowAmount < 1f || frosted == null) {
-                    if (fade.value < 1f) {
-                        // An opaque bake can stay solid underneath; under a transparent one it has to fade out.
-                        previous?.let { drawImage(it, dstSize = stretched, alpha = if (current?.hasAlpha == false) 1f else 1f - fade.value) }
-                    }
-                    current?.let { drawImage(it, dstSize = stretched, alpha = fade.value) }
+            // Isolate live backdrop draws from the display list for the rows.
+            // No alpha, clipping or effect, so this needs no screen-sized texture.
+            Modifier.fillMaxSize().graphicsLayer().drawBehind {
+                val image = current
+                if (image == null) {
+                    if (wallpaper !is Wallpaper.Image) drawRect(LumenColors.Background)
+                    return@drawBehind
                 }
-                if (belowAmount > 0f) frosted?.let { drawImage(it, dstSize = stretched, alpha = belowAmount) }
+                val frosted = frost.background
+                val blur = if (frosted == null) 0f else below.value
+                val mix = fade.value
+                val outgoing = if (mix < 1f) previous else null
+                val stretched = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                if (blur == 1f && frosted != null) {
+                    drawImage(frosted, dstSize = stretched)
+                } else if (mix == 1f && blur == 0f) {
+                    drawImage(image, dstSize = stretched)
+                } else if (!image.hasAlpha && image.width == STAGE_BLUR_WIDTH && image.height == STAGE_BLUR_HEIGHT &&
+                    (mix == 1f || outgoing?.hasAlpha == false)
+                ) {
+                    val frame = blend.frame(outgoing, image, mix, frosted, blur)
+                    drawImage(frame, dstSize = stretched)
+                } else {
+                    val small = IntSize(image.width, image.height)
+                    stage.compositingStrategy = LayerCompositingStrategy.Offscreen
+                    stage.pivotOffset = Offset.Zero
+                    stage.scaleX = size.width / small.width
+                    stage.scaleY = size.height / small.height
+                    stage.record(Density(density, fontScale), layoutDirection, small) {
+                        outgoing?.let {
+                            drawImage(it, dstSize = small, alpha = if (image.hasAlpha) 1f - mix else 1f)
+                        }
+                        drawImage(image, dstSize = small, alpha = mix)
+                        if (blur > 0f && frosted != null) drawImage(frosted, dstSize = small, alpha = blur)
+                    }
+                    drawLayer(stage)
+                }
             },
         )
     }
@@ -378,8 +418,6 @@ private fun stageBlur(source: Bitmap): Bitmap {
     return out
 }
 
-private const val STAGE_BLUR_WIDTH = 160
-private const val STAGE_BLUR_HEIGHT = 90
 private const val STAGE_BLUR_RADIUS = 9
 private const val STAGE_SATURATION = 1.35f
 /** About as bright as a deep blue, so white text reads over any of them. */

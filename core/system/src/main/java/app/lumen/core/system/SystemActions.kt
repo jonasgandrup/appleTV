@@ -34,13 +34,18 @@ object SystemActions {
 
     fun openSearch(context: Context) = start(context, Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH))
 
-    /**
-     * Starts the TV's own screen saver, Google TV's Ambient mode, through the shortcut Android keeps
-     * for starting it by hand. A TV without that shortcut opens the screen saver's settings instead.
-     */
-    fun startScreenSaver(context: Context) =
-        start(context, Intent().setClassName(SYSTEM_UI, "$SYSTEM_UI.Somnambulator")) ||
+    /** Google TV's Daydream action starts the configured Ambient mode, even without Somnambulator. */
+    fun startScreenSaver(context: Context): Boolean {
+        // This shortcut finishes immediately. Reusing the Settings task would leave the
+        // last settings page underneath Ambient mode instead of returning to Atrium.
+        val daydream = Intent("com.google.android.pano.action.SLEEP")
+            .setClassName("com.android.tv.settings", "com.android.tv.settings.device.display.daydream.DaydreamVoiceAction")
+            .addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        return start(context, daydream) ||
+            start(context, Intent().setClassName(SYSTEM_UI, "$SYSTEM_UI.Somnambulator")) ||
+            start(context, Intent("com.google.android.tv.settings.ambient").setPackage("com.android.tv.settings")) ||
             start(context, Intent(Settings.ACTION_DREAM_SETTINGS))
+    }
 
     fun openNotificationAccess(context: Context) = start(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 

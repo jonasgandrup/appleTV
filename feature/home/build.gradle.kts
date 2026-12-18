@@ -20,6 +20,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation(platform(libs.compose.bom))
     implementation(libs.bundles.compose)
     implementation(libs.androidx.activity.compose)

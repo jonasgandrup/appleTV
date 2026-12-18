@@ -30,7 +30,9 @@ sufficient on Google TV. On AOSP Android TV builds and many other boxes it's eno
 (`canRetrieveWindowContent="false"`). When the stock launcher's window comes to the foreground,
 it starts Atrium's home activity:
 
-- **Home button:** Google TV home appears, then Atrium is brought to the front right away.
+- **Tap Home** to return directly to Atrium. If the direct launch fails, the service uses the system Home action.
+- **Hold Home** to open Control Center. The service filters the Home key and uses Android's
+  long-press timeout. It passes other keys through. Releasing a hold leaves Control Center open.
 - **Boot:** the system starts Google TV home, which triggers the same redirect. A bound
   accessibility service is exempt from Android 10+'s background-activity-start limits, so this
   works without a `BOOT_COMPLETED` receiver.
@@ -46,9 +48,14 @@ Popular launchers such as Projectivy use this same approach on Chromecast with G
 
 1. Turn on the service (see [INSTALL.md](INSTALL.md)), then press Home from inside an app. Atrium should appear,
    possibly after a split second of Google TV.
-2. Reboot (`adb reboot`). After the boot animation, Atrium should take over.
-3. Settings → Open Google TV Home → Google TV stays. Open any app, press Home → Lumen.
-4. If Home ever stops redirecting, check that the service is still on:
+2. Hold Home until Control Center opens. Release it and check the panel stays open.
+   Test with the remote or Android's [uinput tool](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/uinput/README.md).
+   On Chromecast, `adb shell input keyevent --longpress KEYCODE_HOME` alone does not reproduce this test.
+3. Select **Screen Saver**. Check that `adb shell dumpsys dreams` shows an active dream
+   and that Back returns to Atrium. On TVs without a launch shortcut, expect the system settings.
+4. Reboot (`adb reboot`). After the boot animation, Atrium should take over.
+5. Settings → Open Google TV Home → Google TV stays. Open any app, press Home → Atrium.
+6. If Home ever stops redirecting, check that the service is still on:
    `adb shell settings get secure enabled_accessibility_services`. Some updates turn
    accessibility services off.
 

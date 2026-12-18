@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // An older activity being replaced cannot release the new one's rows.
+        if (live?.get() !== this) return
         // The screen going off stops this too, but then nothing else wants the memory.
         val asleep = !getSystemService(PowerManager::class.java).isInteractive
         (application as LumenApplication).container.onHidden(asleep)

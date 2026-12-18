@@ -111,10 +111,10 @@ class NowPlaying internal constructor(
  * calls back to the app: those cross into its process, and the metadata brings the album cover with it.
  */
 private class Session(val controller: MediaController, private val onChange: () -> Unit) : MediaController.Callback() {
-    var state: PlaybackState? = controller.playbackState
+    var state: PlaybackState? = runCatching { controller.playbackState }.getOrNull()
         private set
     /** Replaced only when the song changes, so its cover stays the same picture until then. */
-    var metadata: MediaMetadata? = controller.metadata
+    var details: MediaDetails? = runCatching { controller.metadata?.details() }.getOrNull()
         private set
     /** When it was paused, on [SystemClock.elapsedRealtime]'s clock; null while it isn't paused. */
     var pausedSince: Long? = state?.pausedAt()
@@ -128,14 +128,14 @@ private class Session(val controller: MediaController, private val onChange: () 
     }
 
     override fun onMetadataChanged(metadata: MediaMetadata?) {
-        this.metadata = metadata
+        details = metadata?.details()
         onChange()
     }
 
     /** Gone, so nothing it last said is shown, even before the list of sessions catches up. */
     override fun onSessionDestroyed() {
         state = null
-        metadata = null
+        details = null
         pausedSince = null
         onChange()
     }
@@ -152,8 +152,8 @@ private fun PlaybackState.pausedAt(): Long? = if (state != PlaybackState.STATE_P
 class DeviceStatus(context: Context) {
 
     private val context = context.applicationContext
-    private val connectivity = this.context.getSystemService(ConnectivityManager::class.java)
-    private val audio = this.context.getSystemService(AudioManager::class.java)
+    private val connectivity by lazy { this.context.getSystemService(ConnectivityManager::class.java) }
+    private val audio by lazy { this.context.getSystemService(AudioManager::class.java) }
 
     val network: Flow<NetworkStatus> = callbackFlow {
         var capabilities = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
@@ -212,22 +212,27 @@ class DeviceStatus(context: Context) {
             if (untilHidden != null) HandlerCompat.postDelayed(handler, { publish() }, pausedRunsOut, untilHidden)
         }
         val listener = MediaSessionManager.OnActiveSessionsChangedListener { active ->
-            sessions.forEach { it.controller.unregisterCallback(it) }
-            sessions = active.orEmpty().map { controller -> Session(controller) { publish() } }
-            sessions.forEach { it.controller.registerCallback(it, handler) }
+            sessions.forEach { runCatching { it.controller.unregisterCallback(it) } }
+            sessions = active.orEmpty().mapNotNull { controller ->
+                // A disappearing session must not silence all the other apps.
+                runCatching {
+                    Session(controller) { publish() }.also { controller.registerCallback(it, handler) }
+                }.getOrNull()
+            }
             publish()
         }
         val manager = this@DeviceStatus.context.getSystemService(MediaSessionManager::class.java)
         val component = ComponentName(this@DeviceStatus.context, MediaAccessService::class.java)
         val allowed = hasMediaAccess(this@DeviceStatus.context) && runCatching {
             manager.addOnActiveSessionsChangedListener(listener, component, handler)
-            listener.onActiveSessionsChanged(manager.getActiveSessions(component))
         }.isSuccess
-        if (!allowed) trySend(null)
+        if (allowed) {
+            listener.onActiveSessionsChanged(runCatching { manager.getActiveSessions(component) }.getOrNull())
+        } else trySend(null)
         awaitClose {
             handler.removeCallbacksAndMessages(pausedRunsOut)
-            if (allowed) manager.removeOnActiveSessionsChangedListener(listener)
-            sessions.forEach { it.controller.unregisterCallback(it) }
+            if (allowed) runCatching { manager.removeOnActiveSessionsChangedListener(listener) }
+            sessions.forEach { runCatching { it.controller.unregisterCallback(it) } }
         }
     }.distinctUntilChanged { old, new -> old === new || (old != null && new != null && old.matches(new)) }
 
@@ -273,23 +278,20 @@ class DeviceStatus(context: Context) {
     private fun pickNowPlaying(sessions: List<Session>, now: Long): NowPlaying? {
         val candidates = sessions.filter { session ->
             session.state?.state in SHOWN_STATES &&
-                !session.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() &&
+                session.details != null &&
                 session.pausedSince.let { it == null || now - it < PAUSED_SHOWN_MS }
         }
         val session = candidates.firstOrNull { it.state?.state in AUDIBLE_STATES } ?: candidates.firstOrNull() ?: return null
         val controller = session.controller
-        val metadata = checkNotNull(session.metadata)
+        val details = session.details ?: return null
         val state = session.state
         return NowPlaying(
             packageName = controller.packageName,
-            title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE),
-            artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf(String::isNotBlank)
-                ?: metadata.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf(String::isNotBlank),
-            art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
+            title = details.title,
+            artist = details.artist,
+            art = details.art,
             isPlaying = state?.state in AUDIBLE_STATES,
-            durationMs = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION),
+            durationMs = details.durationMs,
             state = state,
             controller = controller,
         )

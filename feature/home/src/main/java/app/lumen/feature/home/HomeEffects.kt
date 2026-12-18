@@ -1,12 +1,8 @@
 package app.lumen.feature.home
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -38,14 +34,20 @@ internal const val SETTINGS_FOCUS_KEY = "settings"
 
 /** Reads Continue Watching when an app says its Watch Next changed, and at first. See [readWhenTold]. */
 @Composable
-internal fun ContinueWatchingRefresh(viewModel: HomeViewModel, allApps: List<AppInfo>, removedPrograms: Map<String, String>) {
+internal fun ContinueWatchingRefresh(
+    viewModel: HomeViewModel,
+    allApps: List<AppInfo>,
+    removedPrograms: Map<String, String>,
+    ui: HomeScreenState,
+) {
     val tvAppPackages = remember(allApps) { allApps.filter { it.isTvApp }.map { it.packageName } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(tvAppPackages, removedPrograms) {
+    LaunchedEffect(tvAppPackages, removedPrograms, ui) {
         if (tvAppPackages.isEmpty()) return@LaunchedEffect
         readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsProgramChanges }, CONTINUE_RECHECK_MS) {
+            if (viewModel.continueWatching.value.isNotEmpty()) ui.awaitIdleForRefresh()
             viewModel.refreshContinueWatching(tvAppPackages)
-            viewModel.canReadPrograms
+            viewModel.canReadPrograms()
         }
     }
 }
@@ -106,6 +108,7 @@ internal suspend fun readWhenTold(
  * Where focus goes when the screen changes under it: at start, after an app moves or a program leaves a
  * row, into full screen, back to the dock, and on Home. Also opens Control Center when Home is held.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
 internal fun HomeFocusEffects(
     ui: HomeScreenState,
@@ -150,9 +153,8 @@ internal fun HomeFocusEffects(
     }
 
     // Initial focus once tiles exist: back where the user left off, as on returning from Settings; otherwise the first tile.
-    var initialFocusDone by remember { mutableStateOf(false) }
     LaunchedEffect(state.loading) {
-        if (state.loading || initialFocusDone) return@LaunchedEffect
+        if (state.loading || ui.initialFocusDone) return@LaunchedEffect
         withFrameNanos { }
         val returning = when (val key = viewModel.lastFocusKey) {
             null -> null
@@ -160,7 +162,7 @@ internal fun HomeFocusEffects(
             else -> ui.knownFocus(key)
         }
         val restored = returning != null && runCatching { returning.requestFocus() }.isSuccess
-        initialFocusDone = restored || runCatching {
+        ui.initialFocusDone = restored || runCatching {
             if (state.allApps.isEmpty()) ui.settingsFocus.requestFocus() else ui.firstFocus.requestFocus()
         }.isSuccess
     }
@@ -196,9 +198,8 @@ internal fun HomeFocusEffects(
     }
 
     // Home pressed while already home: back to the top, like tvOS. Anything open closes first, as each has
-    // a window of its own that would keep Atrium's from getting focus back. Home passes through Google TV's
-    // home for a moment, and Android puts focus back where it was once Atrium's window has it again, so
-    // moving focus waits for that rather than having the move undone.
+    // a window of its own. On the fallback route through Google TV, wait for Android to restore
+    // window focus before moving to the first tile.
     LaunchedEffect(homePresses) {
         homePresses.collect {
             if (ui.closeForHome(drop)) return@collect
@@ -219,8 +220,7 @@ internal fun HomeFocusEffects(
     LaunchedEffect(ui.browsingBelow) {
         if (ui.browsingBelow) return@LaunchedEffect
         // In step with the rows sliding down, where it can be: a scroll of its own pace would have the dock overshoot and settle.
-        val list = ui.listState
-        if (list.firstVisibleItemIndex == 0) list.animateScrollBy(-list.firstVisibleItemScrollOffset.toFloat(), BrowseSpec) else list.animateScrollToItem(0)
+        ui.scroll.toTop()
         val owed = ui.dockFocusOwed ?: return@LaunchedEffect
         ui.dockFocusOwed = null
         snapshotFlow { windowInfo.isWindowFocused }.first { it }
@@ -232,27 +232,39 @@ internal fun HomeFocusEffects(
     }
 }
 
-/**
- * Reads the rows of the top row's apps that haven't been read yet, one at a time, a little after the home
- * screen comes up. A row is otherwise read only when focus first stops on its app, which makes it appear
- * a moment late, and has its pictures decoded while the dock is still moving. Rows already read aren't
- * touched: they show at once on arrival and refresh themselves from there.
- */
+/** Give the visible shelf a head start. Stop speculative work when focus moves or the TV sleeps. */
 @Composable
-internal fun ShelfPrefetch(viewModel: HomeViewModel, apps: List<AppInfo>, enabled: Boolean) {
+internal fun ShelfPrefetch(viewModel: HomeViewModel, ui: HomeScreenState, apps: List<AppInfo>, enabled: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(apps, enabled) {
-        if (!enabled) return@LaunchedEffect
+    LaunchedEffect(apps, enabled, lifecycle, ui) {
+        if (!enabled || apps.size < 2) return@LaunchedEffect
         lifecycle.currentStateFlow
             .map { it.isAtLeast(Lifecycle.State.RESUMED) }
             .distinctUntilChanged()
             .collectLatest { resumed ->
                 if (!resumed) return@collectLatest
-                delay(PREFETCH_DELAY_MS)
-                for (app in apps) if (viewModel.cachedShelfArt(app) == null) viewModel.shelfArt(app)
+                var previous = -1
+                var direction = 1
+                snapshotFlow {
+                    if (ui.dockHasFocus && !ui.editor.active && !ui.controlCenterOpen) {
+                        ui.focusedApp.value?.packageName
+                    } else null
+                }.collectLatest focus@ { pkg ->
+                    val index = apps.indexOfFirst { it.packageName == pkg }
+                    if (index < 0) return@focus
+                    val moved = previous >= 0 && previous != index
+                    if (moved) direction = index.compareTo(previous)
+                    previous = index
+                    delay(if (moved) 340L else 1_500L)
+                    for ((rank, next) in shelfOrder(apps.size, index, direction).withIndex()) {
+                        if (rank == 2) delay(700L)
+                        val app = apps[next]
+                        if (viewModel.cachedShelfArt(app) != null) continue
+                        ui.awaitIdleForRefresh()
+                        awaitHomeFrames()
+                        viewModel.shelfArt(app)
+                    }
+                }
             }
     }
 }
-
-/** Long enough for the home screen to settle and an app's row in focus to load first. */
-private const val PREFETCH_DELAY_MS = 1_500L

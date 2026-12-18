@@ -1,17 +1,13 @@
 package app.lumen.feature.home
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.getValue
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
@@ -31,7 +27,7 @@ import app.lumen.core.settings.AppFolder
  * rules for Back, Up and moving an app live here, apart from how things are drawn.
  */
 @Stable
-internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, val listState: LazyListState) {
+internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, val scroll: HomeScroll) {
     /** Held as State and read only by the stage, so moving along the dock recomposes the stage rather than the whole screen. */
     val focusedApp = mutableStateOf<AppInfo?>(null)
     /** Held as State and read only by the stage, like [focusedApp]. */
@@ -46,6 +42,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     var renaming by mutableStateOf<AppFolder?>(null)
     var controlCenterOpen by mutableStateOf(false)
 
+    var initialFocusDone by mutableStateOf(false)
     var dockHasFocus by mutableStateOf(false)
     var continueHasFocus by mutableStateOf(false)
     /** Where focus goes after a program leaves a row, since it was on that program's tile. */
@@ -56,6 +53,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     var dockFocusOwed by mutableStateOf<DockFocus?>(null)
     /** Back's press began here, so its release is ours to act on. Read only when keys arrive. */
     private var backPressed = false
+    private val repeats = DirectionRepeat()
 
     val firstFocus = FocusRequester()
     val settingsFocus = FocusRequester()
@@ -64,7 +62,11 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     private val tileFocus = mutableMapOf<String, FocusRequester>()
 
     val editor = HomeEditor()
-    val liveFrost = LiveFrost()
+    val motion = BrowseMotion(browsingBelow)
+    private val navigating get() = motion.position.isRunning || scroll.state.isScrollInProgress
+    val liveFrost = LiveFrost { navigating }
+
+    suspend fun awaitIdleForRefresh() = awaitNavigationIdle { navigating }
 
     /** One requester per home screen item, so focus can follow one that moved in Edit Home Screen. */
     fun focusFor(key: String): FocusRequester = tileFocus.getOrPut(key) { FocusRequester() }
@@ -107,10 +109,9 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
         }
     }
 
-    /** Up to the top row from wherever focus is. Scrolled far enough away, the dock doesn't exist to take focus until it's scrolled back. */
+    /** Restore focus after scrolling so the automatic focus scroll doesn't fight the return animation. */
     fun returnToDock() {
-        val dockExists = listState.layoutInfo.visibleItemsInfo.any { it.key == SHELF_KEY }
-        if (dockExists) focusDock() else dockFocusOwed = DockFocus.LastApp
+        if (scroll.value == 0f || !browsingBelow) focusDock() else dockFocusOwed = DockFocus.LastApp
         browsingBelow = false
     }
 
@@ -146,7 +147,20 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
             return true
         }
         // In Edit Home Screen the D-pad moves the lifted app rather than focus, and Select drops it.
-        if (!editor.editing) return false
+        if (!editor.editing) {
+            if (event.type != KeyEventType.KeyDown) {
+                repeats.reset()
+                return false
+            }
+            return when (event.key) {
+                Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown -> {
+                    val key = event.nativeKeyEvent
+                    val vertical = event.key == Key.DirectionUp || event.key == Key.DirectionDown
+                    !repeats.accept(key.keyCode, key.repeatCount, key.eventTime, vertical)
+                }
+                else -> false
+            }
+        }
         val direction = when (event.key) {
             Key.DirectionLeft -> HomeEditor.Direction.Left
             Key.DirectionRight -> HomeEditor.Direction.Right
@@ -166,13 +180,12 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
 /** Kept across a trip to Settings and back: whether the user was below the top row, and which folder was open. */
 @Composable
 internal fun rememberHomeScreenState(): HomeScreenState {
-    val listState = rememberLazyListState()
     return rememberSaveable(
         saver = listSaver(
-            save = { listOf(it.browsingBelow, it.openFolderId) },
-            restore = { HomeScreenState(it[0] as Boolean, it[1] as String?, listState) },
+            save = { listOf(it.browsingBelow, it.openFolderId, it.scroll.value) },
+            restore = { HomeScreenState(it[0] as Boolean, it[1] as String?, HomeScroll(it[2] as Float)) },
         ),
-    ) { HomeScreenState(browsingBelow = false, openFolderId = null, listState = listState) }
+    ) { HomeScreenState(browsingBelow = false, openFolderId = null, scroll = HomeScroll()) }
 }
 
 /** Where focus goes in the dock once it's scrolled back into view. */
@@ -184,8 +197,3 @@ internal class ProgramOptions(
     val bounds: Rect,
     val removable: Boolean,
 )
-
-internal const val SHELF_KEY = "shelf"
-
-/** How the rows move between the top row and what's below it. Everything that moves then shares it, so it moves as one. */
-internal val BrowseSpec = tween<Float>(500, easing = FastOutSlowInEasing)

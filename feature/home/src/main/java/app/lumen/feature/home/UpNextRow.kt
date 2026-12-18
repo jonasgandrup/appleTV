@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lumen.core.apps.UpNextItem
@@ -62,6 +63,7 @@ internal fun UpNextRow(
     tileWidth: Dp = LumenDimens.ProgramTileWidth,
     tileHeight: Dp = LumenDimens.ProgramTileHeight,
     focusScale: Float = PROGRAM_FOCUS_SCALE,
+    cacheRow: Boolean = false,
 ) {
     Column(modifier) {
         LumenText(
@@ -73,9 +75,19 @@ internal fun UpNextRow(
             },
             color = LumenColors.TextSecondary,
         )
+        // The recommendation strip fades as a unit behind the moving dock. Keep
+        // its heading separate and let the TV reuse one layer for visible artwork.
+        // Release it while browsing the strip so focus shadows are never clipped.
+        val artwork = if (cacheRow) {
+            var active by remember { mutableStateOf(false) }
+            Modifier.onFocusChanged { active = it.hasFocus }.graphicsLayer {
+                compositingStrategy = if (active) CompositingStrategy.ModulateAlpha else CompositingStrategy.Offscreen
+            }
+        } else Modifier
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(artwork)
                 // Entering for the first time starts at the first tile, wherever focus came from.
                 .focusRestorer { firstTile },
             contentPadding = PaddingValues(start = LumenDimens.SafeHorizontal, end = LumenDimens.SafeHorizontal, top = 10.dp),
@@ -91,6 +103,7 @@ internal fun UpNextRow(
                     tileWidth,
                     tileHeight,
                     focusScale,
+                    cacheArtwork = !cacheRow,
                 )
             }
         }
@@ -111,6 +124,7 @@ private fun UpNextTile(
     width: Dp,
     height: Dp,
     focusScale: Float,
+    cacheArtwork: Boolean,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -119,6 +133,9 @@ private fun UpNextTile(
     var focused by remember { mutableStateOf(false) }
     // Timed like a tile's own label, so the text arrives with the tile's growth.
     val labelAlpha by animateFloatAsState(if (focused) 1f else 0f, tween(220), label = "upNextLabel")
+    // Keep the measured title while this item remains in the lazy row. Moving
+    // back up from the grid can then reveal it without rebuilding two text nodes.
+    var wasFocused by remember(item) { mutableStateOf(false) }
     Column(Modifier.width(width)) {
         AppTile(
             label = item.title,
@@ -133,26 +150,34 @@ private fun UpNextTile(
             width = width,
             height = height,
             showLabel = false,
+            cacheArtwork = cacheArtwork,
             focusScale = focusScale,
             badge = item.badge,
             tileModifier = focusModifier
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) onFocused(item)
+                    if (it.isFocused) {
+                        wasFocused = true
+                        onFocused(item)
+                    }
                 }
                 .then(bounds.modifier),
         )
         // Room for both lines is always kept, so the row doesn't jump as focus arrives. Clears the focused tile's growth.
         Column(
-            Modifier.padding(top = 12.dp).height(ProgramLabelHeight).graphicsLayer {
-                alpha = labelAlpha
-                // The two lines don't overlap, so fading each in place looks the same, without an offscreen pass.
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-            },
+            Modifier.padding(top = 12.dp).height(ProgramLabelHeight)
+                .then(if (focused) Modifier else Modifier.clearAndSetSemantics {})
+                .graphicsLayer {
+                    alpha = labelAlpha
+                    // The two lines don't overlap, so the fade needs no offscreen pass.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                },
         ) {
-            LumenText(item.title, LumenType.Body, maxLines = 1)
-            listOfNotNull(appName, item.detail).joinToString(" · ").ifEmpty { null }?.let {
-                LumenText(it, LumenType.Caption, color = LumenColors.TextSecondary, maxLines = 1)
+            if (wasFocused || focused) {
+                LumenText(item.title, LumenType.Body, maxLines = 1)
+                listOfNotNull(appName, item.detail).joinToString(" · ").ifEmpty { null }?.let {
+                    LumenText(it, LumenType.Caption, color = LumenColors.TextSecondary, maxLines = 1)
+                }
             }
         }
     }

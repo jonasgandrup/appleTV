@@ -1,0 +1,65 @@
+package app.lumen.core.apps
+
+import android.content.Context
+import android.net.Uri
+import android.net.http.HttpResponseCache
+import android.util.Log
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Reads original image bytes on the bounded artwork IO dispatcher. */
+internal class ArtworkSource(private val context: Context) {
+    // Android's HTTP cache owns expiration, revalidation, eviction and atomic writes.
+    // Install once on the first network read, never while creating the application.
+    private val cache by lazy {
+        try {
+            HttpResponseCache.getInstalled()
+                ?: HttpResponseCache.install(File(context.cacheDir, "artwork-http"), CACHE_BYTES)
+        } catch (e: IOException) {
+            Log.w(TAG, "Artwork cache unavailable", e)
+            null
+        }
+    }
+    private val reportedHit = AtomicBoolean()
+
+    fun read(uri: Uri): ByteArray? = try {
+        when (uri.scheme) {
+            "http", "https" -> download(uri)
+            // Content providers own permissions and freshness. Reopen their URIs
+            // rather than making a persistent copy of access-controlled artwork.
+            else -> context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun download(uri: Uri): ByteArray {
+        val disk = cache
+        val connection = URL(uri.toString()).openConnection() as HttpURLConnection
+        return try {
+            connection.connectTimeout = NETWORK_TIMEOUT_MS
+            connection.readTimeout = NETWORK_TIMEOUT_MS
+            connection.useCaches = true
+            val bytes = connection.inputStream.buffered().use { it.readBytes() }
+            if (!reportedHit.get() && disk != null && disk.hitCount > 0 && reportedHit.compareAndSet(false, true)) {
+                Log.d(TAG, "First cache hit after ${disk.networkCount} network requests")
+            }
+            bytes
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private companion object {
+        const val TAG = "ArtworkSource"
+        const val CACHE_BYTES = 24L * 1024 * 1024
+        const val NETWORK_TIMEOUT_MS = 4_000
+    }
+}

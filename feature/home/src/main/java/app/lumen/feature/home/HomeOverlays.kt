@@ -1,16 +1,19 @@
 package app.lumen.feature.home
 
-import androidx.compose.runtime.getValue
 import android.content.Context
+import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -23,6 +26,8 @@ import app.lumen.core.system.NetworkStatus
 import app.lumen.core.system.NowPlaying
 import app.lumen.core.system.SleepTimer
 import app.lumen.core.system.SystemActions
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onStart
 
 /** What the device is doing right now, for the clock's status icons and Control Center. */
 internal class DeviceSnapshot(
@@ -33,12 +38,19 @@ internal class DeviceSnapshot(
     val sleepEndsAt: Long?,
 )
 
+// Resubscribing to Android's media, network and audio services makes synchronous
+// binder calls. Let the cached home draw and accept input first on every resume.
+@Composable
+private fun <T> Flow<T>.afterHomeFrame(frames: Int) = remember(this, frames) {
+    onStart { awaitHomeFrames(frames) }
+}.collectAsStateWithLifecycle(null)
+
 @Composable
 internal fun rememberDeviceSnapshot(context: Context): DeviceSnapshot {
     val device = remember { DeviceStatus(context) }
-    val network by device.network.collectAsStateWithLifecycle(null)
-    val headphones by device.headphones.collectAsStateWithLifecycle(null)
-    val nowPlaying by device.nowPlaying.collectAsStateWithLifecycle(null)
+    val network by device.network.afterHomeFrame(1)
+    val headphones by device.headphones.afterHomeFrame(2)
+    val nowPlaying by device.nowPlaying.afterHomeFrame(3)
     val sleepEndsAt by SleepTimer.endsAt.collectAsStateWithLifecycle()
     return DeviceSnapshot(device, network, headphones, nowPlaying, sleepEndsAt)
 }
@@ -70,7 +82,6 @@ internal fun HomeOverlays(
     state: HomeUiState,
     viewModel: HomeViewModel,
     device: DeviceSnapshot,
-    profilePicture: ImageBitmap?,
     openFolder: HomeItem.Folder?,
     folderActions: TileActions,
     shelfDock: List<HomeItem>,
@@ -78,6 +89,9 @@ internal fun HomeOverlays(
     val context = LocalContext.current
 
     if (ui.controlCenterOpen) {
+        val profilePicture by produceState<ImageBitmap?>(null) {
+            value = viewModel.profilePicture()?.asImageBitmap()
+        }
         // Read once each time Control Center opens, rather than from the system's settings on every recomposition.
         val sleepReady = remember { HomeOverride.isServiceEnabled(context) }
         ControlCenter(
@@ -97,7 +111,11 @@ internal fun HomeOverlays(
             actions = ControlCenterActions(
                 // Sleep goes through the Home Button service; without it, this leads to where it's turned on.
                 onSleep = { if (!SystemActions.sleep()) SystemActions.openAccessibilitySettings(context) },
-                onScreensaver = { SystemActions.startScreenSaver(context) },
+                onScreensaver = {
+                    if (!SystemActions.startScreenSaver(context)) {
+                        Toast.makeText(context, "Screen saver unavailable on this TV", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onNetwork = { SystemActions.openNetworkSettings(context) },
                 onSound = { SystemActions.openSoundSettings(context) },
                 onProfile = { SystemActions.openAccounts(context) },
