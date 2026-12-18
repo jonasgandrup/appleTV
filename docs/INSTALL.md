@@ -173,6 +173,19 @@ Dependencies only point inward: features depend on `core/*`; `core` modules don'
 
 SDK levels and the Java version are set once, in `build-logic/convention/src/main/kotlin/AndroidConventions.kt`.
 
+### Home screen performance
+
+- `ProgramRows` schedules reads when focus settles or Android reports a change. Watch Next
+  and preview notifications are tracked separately because some TVs send only one of them.
+- `WatchNextReader` normally queries all visible TV apps in one pass. If a provider omits
+  package names or rejects the query, Atrium falls back to asking for one app at a time.
+- `ProgramTileLoader` shares a budget across both rows, from download through rendering.
+  Low-memory TVs process at most two tiles at once. Other devices process up to four.
+  A playback position update reuses the poster and its color sample. The UI draws the progress bar.
+- The glass dock keeps its current fade moving until the next backdrop is ready. Test this by
+  pressing Left and Right quickly and pausing on a tile. The background should settle on that
+  tile, and a progress update should leave focus on the same program.
+
 ## Checking a change
 
 ```sh

@@ -4,12 +4,15 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -24,27 +27,34 @@ import app.lumen.core.system.NowPlaying
 import app.lumen.core.system.SleepTimer
 import app.lumen.core.system.SystemActions
 
-/** What the device is doing right now, for the clock's status icons and Control Center. */
-internal class DeviceSnapshot(
+/** Read each value where it is displayed. A music or network change leaves the app grid alone. */
+internal class DeviceIndicators(
     val device: DeviceStatus,
-    val network: NetworkStatus?,
-    val headphones: String?,
-    val nowPlaying: NowPlaying?,
-    val sleepEndsAt: Long?,
-)
+    network: State<NetworkStatus?>,
+    headphones: State<String?>,
+    nowPlaying: State<NowPlaying?>,
+    sleepEndsAt: State<Long?>,
+) {
+    val network by network
+    val headphones by headphones
+    val nowPlaying by nowPlaying
+    val sleepEndsAt by sleepEndsAt
+}
 
 @Composable
-internal fun rememberDeviceSnapshot(device: DeviceStatus): DeviceSnapshot {
-    val network by device.network.collectAsStateWithLifecycle(null)
-    val headphones by device.headphones.collectAsStateWithLifecycle(null)
-    val nowPlaying by device.nowPlaying.collectAsStateWithLifecycle(null)
-    val sleepEndsAt by SleepTimer.endsAt.collectAsStateWithLifecycle()
-    return DeviceSnapshot(device, network, headphones, nowPlaying, sleepEndsAt)
+internal fun rememberDeviceIndicators(device: DeviceStatus): DeviceIndicators {
+    val network = device.network.collectAsStateWithLifecycle(null)
+    val headphones = device.headphones.collectAsStateWithLifecycle(null)
+    val nowPlaying = device.nowPlaying.collectAsStateWithLifecycle(null)
+    val sleepEndsAt = SleepTimer.endsAt.collectAsStateWithLifecycle()
+    return remember(device, network, headphones, nowPlaying, sleepEndsAt) {
+        DeviceIndicators(device, network, headphones, nowPlaying, sleepEndsAt)
+    }
 }
 
 /** The clock in the top-right corner, with tvOS's small status icons before the time. Opens Control Center. */
 @Composable
-internal fun HomeClock(device: DeviceSnapshot, onClick: () -> Unit) {
+internal fun HomeClock(device: DeviceIndicators, onClick: () -> Unit) {
     Clock(
         onClick = onClick,
         status = { color ->
@@ -68,8 +78,7 @@ internal fun HomeOverlays(
     ui: HomeScreenState,
     state: HomeUiState,
     viewModel: HomeViewModel,
-    device: DeviceSnapshot,
-    profilePicture: ImageBitmap?,
+    device: DeviceIndicators,
     openFolder: HomeItem.Folder?,
     folderActions: TileActions,
     shelfDock: List<HomeItem>,
@@ -78,7 +87,10 @@ internal fun HomeOverlays(
     val context = LocalContext.current
 
     if (ui.controlCenterOpen) {
-        // Read once each time Control Center opens, rather than from the system's settings on every recomposition.
+        // Defer reading a custom photo until the only panel that displays it opens.
+        val profilePicture by produceState<ImageBitmap?>(null, viewModel) {
+            value = viewModel.profilePicture()?.asImageBitmap()
+        }
         val sleepReady = remember { HomeOverride.isServiceEnabled(context) }
         ControlCenter(
             profileName = state.settings.profileName,

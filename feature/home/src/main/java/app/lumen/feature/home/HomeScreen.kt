@@ -24,7 +24,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,8 +33,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -59,8 +56,6 @@ import app.lumen.core.designsystem.rememberFrostedWallpaper
 import app.lumen.core.wallpaper.Wallpaper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
 
 /** The dock, plus a peek of what's below it, as on tvOS, where the tops of the next row hint at more. */
 private val ShelfAreaHeight = LumenDimens.TileHeight + LumenDimens.DockInset * 2 + 36.dp
@@ -93,9 +88,8 @@ fun HomeScreen(
     val sounds = LocalUiSounds.current
     val ui = rememberHomeScreenState()
     val editor = ui.editor
-    val device = rememberDeviceSnapshot(viewModel.device)
+    val device = rememberDeviceIndicators(viewModel.device)
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
-    val profilePicture by produceState<ImageBitmap?>(null) { value = viewModel.profilePicture()?.asImageBitmap() }
 
     // Programs are read only while the home screen is in front: Settings over it, or another app, stops that.
     LifecycleResumeEffect(viewModel) {
@@ -114,7 +108,8 @@ fun HomeScreen(
     val stageGlow = remember(heroArt) {
         derivedStateOf {
             val items = heroArt.value?.recommendations.orEmpty()
-            (ui.focusedRecommendation.value?.takeIf { it in items } ?: items.firstOrNull())?.glow
+            val focused = ui.focusedProgramId
+            (items.firstOrNull { it.id == focused } ?: items.firstOrNull())?.glow
         }
     }
 
@@ -228,7 +223,7 @@ fun HomeScreen(
                         visible = !ui.browsingBelow && !editor.editing,
                         firstRowTile = ui.recommendationsFirstTile,
                         onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
-                        onRecommendationFocused = { ui.focusedRecommendation.value = it },
+                        onRecommendationFocused = { ui.focusedProgramId = it.id },
                         modifier = Modifier.fillMaxWidth().height(stageHeight),
                     )
                 }
@@ -342,7 +337,7 @@ fun HomeScreen(
                 )
             }
 
-            HomeOverlays(ui, state, viewModel, device, profilePicture, openFolder, folderActions, shelfDock, continueWatching)
+            HomeOverlays(ui, state, viewModel, device, openFolder, folderActions, shelfDock, continueWatching)
         }
     }
 }

@@ -34,7 +34,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     /** The top-row app focus was last on, so focus can go back to it. Read only when moving focus. */
     var dockApp: String? = null
     /** Held as State and read only by the stage, so moving along its row recomposes the stage rather than the whole screen. */
-    val focusedRecommendation = mutableStateOf<UpNextItem?>(null)
+    var focusedProgramId by mutableStateOf<String?>(null)
 
     /** Focus is below the top row, so the stage gives way to the rows under it. */
     var browsingBelow by mutableStateOf(browsingBelow)

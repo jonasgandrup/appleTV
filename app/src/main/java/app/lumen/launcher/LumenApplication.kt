@@ -25,13 +25,9 @@ import java.io.File
 
 class LumenApplication : Application() {
 
-    lateinit var container: AppContainer
-        private set
-
-    override fun onCreate() {
-        super.onCreate()
-        container = AppContainer(this)
-    }
+    // Android can start just the Home Button or media service. Leave launcher resources, app
+    // discovery and provider observers untouched until the first activity actually needs them.
+    val container by lazy { AppContainer(this) }
 }
 
 /** Manual dependency wiring; process-wide singletons. */

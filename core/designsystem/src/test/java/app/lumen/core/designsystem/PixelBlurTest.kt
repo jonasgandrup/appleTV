@@ -23,6 +23,17 @@ class PixelBlurTest {
     }
 
     @Test
+    fun opaquePicturesAndBothSidesOfTheDivisionCutoffMatchDirectSampling() {
+        for (radius in listOf(0, 1, 6, 7, 9, 63, 64)) {
+            val random = Random(radius)
+            val pixels = IntArray(13 * 8) { random.nextInt() or 0xFF000000.toInt() }
+            val expected = reference(pixels, 13, 8, radius)
+            blurPixels(pixels, 13, 8, radius)
+            assertArrayEquals("radius $radius", expected, pixels)
+        }
+    }
+
+    @Test
     fun transparentColorsCannotTintTheResult() {
         val pixels = intArrayOf(0x00FF0000, 0xFF0000FF.toInt(), 0x0000FF00)
         blurPixels(pixels, 3, 1, 1)

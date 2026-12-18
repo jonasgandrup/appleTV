@@ -15,8 +15,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -56,7 +54,6 @@ import app.lumen.core.wallpaper.GradientPreset
 import app.lumen.core.wallpaper.Wallpaper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import android.graphics.Color as AndroidColor
@@ -163,32 +160,25 @@ internal fun Backdrop(
     var coversWallpaper by remember { mutableStateOf(false) }
     // Going back to an app shows the stage it had, rather than blurring its picture all over again.
     val recent = remember { RecentStages() }
-    LaunchedEffect(preset, art, glow) {
+    val key = StageKey(preset, art, glow, accent)
+    var prepared by remember { mutableStateOf<BakedStage?>(null) }
+    LaunchedEffect(key) {
+        // Keep the current fade running while quick presses postpone the next bake.
+        if (prepared != null) delay(BACKDROP_SETTLE_MS)
+        prepared = recent[key] ?: withContext(Dispatchers.Default) { key.bake() }.also { recent[key] = it }
+    }
+
+    LaunchedEffect(prepared) {
+        val stage = prepared ?: return@LaunchedEffect
         val first = current == null
-        // Quick presses along the dock restart this effect before anything is baked or faded.
-        if (!first) delay(BACKDROP_SETTLE_MS)
-        val key = StageKey(preset, art, glow, accent)
-        val (next, nextFrost, nextBackground) = recent[key] ?: withContext(Dispatchers.Default) {
-            // A washed-out tile has no color worth blurring; the app's own color lights the stage instead.
-            val washedOut = glow == null && art != null && isWashedOut(art)
-            val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
-            // A transparent bake has nothing to frost by itself; glass falls back to the wallpaper's frost.
-            val opaque = baked.takeUnless { it.hasAlpha() }
-            // Already soft enough for the dock's glass to bend, so it needs no blur of its own.
-            val image = baked.asImageBitmap()
-            val background = opaque?.backgroundFrosted()
-            // Starts handing the pictures to the graphics chip now, rather than on the frame that first shows them.
-            baked.prepareToDraw()
-            background?.prepareToDraw()
-            Triple(image, image.takeIf { opaque != null }, background?.asImageBitmap())
-        }.also { recent[key] = it }
+        val next = stage.image
         val opaque = !next.hasAlpha
         coversWallpaper = coversWallpaper && opaque
         previous = current
         current = next
         frost.previous = frost.image
-        frost.image = nextFrost
-        frost.background = nextBackground
+        frost.image = next.takeIf { opaque }
+        frost.background = stage.background
         frost.fade = if (first) 1f else 0f
         if (!first) {
             fade.snapTo(0f)
@@ -338,13 +328,27 @@ private const val BACKDROP_FADE_MS = 350
 /** What a stage is baked from. Pictures count as the same only if they're the very same picture. */
 private data class StageKey(val preset: GradientPreset?, val art: Bitmap?, val glow: Bitmap?, val accent: Int?)
 
+/** The dock can use the stage directly for glass. The grid needs a softer, darker version. */
+private class BakedStage(val image: ImageBitmap, val background: ImageBitmap?)
+
+private fun StageKey.bake(): BakedStage {
+    val washedOut = glow == null && art != null && isWashedOut(art)
+    val source = glow ?: art.takeUnless { washedOut }
+    val wash = if (washedOut) accent?.let(::accentWash) else null
+    val baked = bakeBackdrop(preset, source, wash)
+    val background = if (baked.hasAlpha()) null else baked.backgroundFrosted()
+    baked.prepareToDraw()
+    background?.prepareToDraw()
+    return BakedStage(baked.asImageBitmap(), background?.asImageBitmap())
+}
+
 /**
  * The last few stages baked, least recently shown first out. Each is a sharp and a frosted copy a few
  * hundred pixels across; with the small thumbnails they were made from, a full set is about a megabyte.
  * Nothing recycles them, so one can be shown again at any time.
  */
-private class RecentStages : LinkedHashMap<StageKey, Triple<ImageBitmap, ImageBitmap?, ImageBitmap?>>(MAX_RECENT_STAGES, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StageKey, Triple<ImageBitmap, ImageBitmap?, ImageBitmap?>>?): Boolean =
+private class RecentStages : LinkedHashMap<StageKey, BakedStage>(MAX_RECENT_STAGES, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StageKey, BakedStage>?): Boolean =
         size > MAX_RECENT_STAGES
 }
 

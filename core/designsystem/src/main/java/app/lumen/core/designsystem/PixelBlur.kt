@@ -3,13 +3,14 @@ package app.lumen.core.designsystem
 /** Three separable box blurs, with one scratch buffer for all six passes. */
 internal fun blurPixels(pixels: IntArray, width: Int, height: Int, radius: Int) {
     // Premultiply so transparent pixels cannot bleed hidden colors into their neighbors.
-    for (i in pixels.indices) pixels[i] = premultiply(pixels[i])
+    val opaque = pixels.all { it ushr 24 == 255 }
+    if (!opaque) for (i in pixels.indices) pixels[i] = premultiply(pixels[i])
     val scratch = IntArray(pixels.size)
     repeat(3) {
         blurLines(pixels, scratch, width, height, step = 1, lineStep = width, radius)
         blurLines(scratch, pixels, height, width, step = width, lineStep = 1, radius)
     }
-    for (i in pixels.indices) pixels[i] = unpremultiply(pixels[i])
+    if (!opaque) for (i in pixels.indices) pixels[i] = unpremultiply(pixels[i])
 }
 
 /** Slide along a row or column, repeating edge pixels and rounding down after each pass. */
@@ -23,6 +24,7 @@ private fun blurLines(
     radius: Int,
 ) {
     val count = 2 * radius + 1
+    val reciprocal = if (count <= 127) ((1 shl 22) + count - 1) / count else 0
     for (line in 0 until lines) {
         val start = line * lineStep
         var a = 0
@@ -37,8 +39,12 @@ private fun blurLines(
             b += color and 0xFF
         }
         for (i in 0 until length) {
-            dst[start + i * step] = ((a / count) shl 24) or ((r / count) shl 16) or
-                ((g / count) shl 8) or (b / count)
+            dst[start + i * step] = if (reciprocal != 0) {
+                (average(a, reciprocal) shl 24) or (average(r, reciprocal) shl 16) or
+                    (average(g, reciprocal) shl 8) or average(b, reciprocal)
+            } else {
+                ((a / count) shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
+            }
             if (i == length - 1) break
 
             // All other samples are shared with the next pixel.
@@ -51,6 +57,13 @@ private fun blurLines(
         }
     }
 }
+
+/**
+ * Exact floor division for these windows. Rounding the reciprocal up adds less than sum / 2^22
+ * to the quotient. With sum <= 255 * count and count <= 127 that is less than 1 / count,
+ * so it cannot change the integer part. Larger windows keep ordinary division.
+ */
+private fun average(sum: Int, reciprocal: Int) = (sum * reciprocal) ushr 22
 
 private fun premultiply(c: Int): Int {
     val a = c ushr 24
