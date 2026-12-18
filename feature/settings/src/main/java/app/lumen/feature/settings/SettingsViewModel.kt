@@ -51,6 +51,7 @@ class SettingsViewModel(
 
     fun setWallpaper(wallpaper: Wallpaper) = viewModelScope.launch { settingsRepository.setWallpaper(wallpaper) }
     fun setAmbientBackdrop(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAmbientBackdrop(enabled) }
+    fun setUpNextOnly(enabled: Boolean) = viewModelScope.launch { settingsRepository.setUpNextOnly(enabled) }
     fun setShowClock(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowClock(enabled) }
     fun setShowPhoneApps(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowPhoneApps(enabled) }
     fun setHomeOverride(enabled: Boolean) = viewModelScope.launch { settingsRepository.setHomeOverride(enabled) }

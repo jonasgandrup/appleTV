@@ -24,7 +24,7 @@ class ContinueWatchingTest {
 
     private fun TestScope.show(): ProgramRows {
         source.watching = listOf(first, second)
-        val rows = ProgramRows(source, backgroundScope, flowOf(null), flowOf(emptyList()), apps, flowOf(true))
+        val rows = ProgramRows(source, backgroundScope, flowOf(null), flowOf(emptyList()), apps, flowOf(true), flowOf(false))
         pass(RESUME_SETTLE_MS)
         assertEquals(source.watching, rows.continueWatching.value)
         return rows

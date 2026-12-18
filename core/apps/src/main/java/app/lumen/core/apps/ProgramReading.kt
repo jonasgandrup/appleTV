@@ -32,6 +32,7 @@ internal fun ContentResolver.readPrograms(
     table: ProgramTable,
     packageName: String,
     limit: Int,
+    continuingOnly: Boolean = false,
     hidden: (title: String, place: String) -> Boolean = { _, _ -> false },
 ): List<Program> {
     // The provider rejects selections from apps without full EPG access; it filters by this parameter instead.
@@ -42,13 +43,14 @@ internal fun ContentResolver.readPrograms(
         SEASON, EPISODE, table.rankColumn,
     ) + if (isWatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()
     val cursor = query(uri, projection, null, null, null) ?: error("No cursor for $table")
-    return cursor.use { it.bestPrograms(table, limit, hidden) }
+    return cursor.use { it.bestPrograms(table, limit, continuingOnly, hidden) }
 }
 
 /** Keep only the best few rows. Equal ranks stay in provider order, including at the cutoff. */
 internal fun Cursor.bestPrograms(
     table: ProgramTable,
     limit: Int,
+    continuingOnly: Boolean = false,
     hidden: (String, String) -> Boolean,
 ): List<Program> {
     if (limit == 0) return emptyList()
@@ -59,6 +61,7 @@ internal fun Cursor.bestPrograms(
         // Once the row fills, most programs need no URI parsing, captions or other column reads.
         if (best.size == limit && rank <= best.last().rank) continue
         val program = readProgram(table, rank, hidden) ?: continue
+        if (continuingOnly && !program.isContinuing) continue
         if (best.size == limit) best.removeAt(best.lastIndex)
         val before = best.indexOfFirst { it.rank < rank }
         best.add(if (before < 0) best.size else before, program)

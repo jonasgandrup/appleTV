@@ -76,6 +76,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
 
     suspend fun setWallpaper(wallpaper: Wallpaper) = set(Keys.Wallpaper, wallpaper.encode())
     suspend fun setAmbientBackdrop(enabled: Boolean) = set(Keys.AmbientBackdrop, enabled)
+    suspend fun setUpNextOnly(enabled: Boolean) = set(Keys.UpNextOnly, enabled)
     suspend fun setShowClock(enabled: Boolean) = set(Keys.ShowClock, enabled)
     suspend fun setShowPhoneApps(enabled: Boolean) = set(Keys.ShowPhoneApps, enabled)
     suspend fun setHomeOverride(enabled: Boolean) = set(Keys.HomeOverride, enabled)
@@ -97,6 +98,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             hidden = this[Keys.Hidden].orEmpty(),
             wallpaper = this[Keys.Wallpaper].decodeWallpaper(),
             ambientBackdrop = this[Keys.AmbientBackdrop] ?: defaults.ambientBackdrop,
+            upNextOnly = this[Keys.UpNextOnly] ?: defaults.upNextOnly,
             showClock = this[Keys.ShowClock] ?: defaults.showClock,
             showPhoneApps = this[Keys.ShowPhoneApps] ?: defaults.showPhoneApps,
             homeOverride = this[Keys.HomeOverride] ?: defaults.homeOverride,
@@ -114,6 +116,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val RemovedPrograms = stringPreferencesKey("removed_programs")
         val Wallpaper = stringPreferencesKey("wallpaper")
         val AmbientBackdrop = booleanPreferencesKey("ambient_backdrop")
+        val UpNextOnly = booleanPreferencesKey("up_next_only")
         val ShowClock = booleanPreferencesKey("show_clock")
         val ShowPhoneApps = booleanPreferencesKey("show_phone_apps")
         val HomeOverride = booleanPreferencesKey("home_override")

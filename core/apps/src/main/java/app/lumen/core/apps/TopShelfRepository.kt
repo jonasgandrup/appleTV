@@ -1,5 +1,6 @@
 package app.lumen.core.apps
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -35,7 +36,11 @@ class TopShelfRepository(
 ) : ProgramSource {
 
     private val context = context.applicationContext
-    private val cache = ShelfCache()
+    override val shelfLimit: Int = context.getSystemService(ActivityManager::class.java)?.let { manager ->
+        val memory = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        shelfCapacity(manager.isLowRamDevice, manager.memoryClass, memory.totalMem)
+    } ?: 2
+    private val cache = ShelfCache(shelfLimit)
     private val tiles = ProgramTileLoader(::download)
 
     /** Programs the user removed. See [removeProgram]. */
@@ -70,7 +75,7 @@ class TopShelfRepository(
     private inner class Changes(private val watchNext: Boolean) : ContentObserver(null) {
         override fun onChange(selfChange: Boolean) {
             trustsChanges = true
-            expireAll()
+            cache.expireAll(includeUpNextOnly = watchNext)
             announce(watchNext)
         }
     }
@@ -92,28 +97,28 @@ class TopShelfRepository(
     override val hasPermission: Boolean
         get() = context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    /** The cached art for [packageName] without loading anything, or null. Safe on the main thread. */
-    override fun peek(packageName: String): ShelfArt? = cache.peek(packageName)
+    /** The cached art for [key] without loading anything, or null. Safe on the main thread. */
+    override fun peek(key: ShelfKey): ShelfArt? = cache.peek(key)
 
-    override suspend fun load(packageName: String): ShelfArt? = readRow(packageName, force = false)
+    override suspend fun load(key: ShelfKey): ShelfArt? = readRow(key, force = false)
 
-    override suspend fun refresh(packageName: String): ShelfArt? = readRow(packageName, force = true)
+    override suspend fun refresh(key: ShelfKey): ShelfArt? = readRow(key, force = true)
 
-    private suspend fun readRow(packageName: String, force: Boolean): ShelfArt? =
-        cache.read(packageName, force, trustsChanges) { previous ->
+    private suspend fun readRow(key: ShelfKey, force: Boolean): ShelfArt? =
+        cache.read(key, force, trustsChanges) { previous ->
             if (!hasPermission) return@read null
             removed.awaitRead()
             try {
-                withContext(Dispatchers.IO) { query(packageName, previous) }
+                withContext(Dispatchers.IO) { query(key, previous) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "No shelf art for $packageName", e)
+                Log.w(TAG, "No shelf art for $key", e)
                 ShelfRead(previous, complete = false)
             }
         }
 
-    override fun isIncomplete(packageName: String) = cache.isIncomplete(packageName)
+    override fun isIncomplete(key: ShelfKey) = cache.isIncomplete(key)
 
     override fun expireAll() = cache.expireAll()
 
@@ -137,7 +142,7 @@ class TopShelfRepository(
             val failed = mutableSetOf<String>()
             val found = packageNames.flatMap { app ->
                 val programs = try {
-                    watchNext(app)
+                    watchNext(app, continuingOnly = true)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -165,9 +170,12 @@ class TopShelfRepository(
         announce(watchNext = true)
     }
 
-    private suspend fun query(packageName: String, previous: ShelfArt?): ShelfRead {
-        val watchNext = watchNext(packageName)
-        val preview = context.contentResolver.readPrograms(ProgramTable.Preview, packageName, MAX_ROW)
+    private suspend fun query(key: ShelfKey, previous: ShelfArt?): ShelfRead {
+        val packageName = key.packageName
+        val watchNext = watchNext(packageName, continuingOnly = key.upNextOnly)
+        val preview = if (key.upNextOnly) emptyList() else {
+            context.contentResolver.readPrograms(ProgramTable.Preview, packageName, MAX_ROW)
+        }
         val programs = (watchNext + preview).distinctBy { it.title }.take(MAX_ROW)
         val row = tiles.load(programs.map { packageName to it }, previous?.recommendations.orEmpty(), large = true)
         val recommendations = row.items
@@ -175,14 +183,14 @@ class TopShelfRepository(
         val art = when {
             recommendations.isEmpty() -> null
             previous?.heading == heading && previous.recommendations == recommendations -> previous
-            else -> ShelfArt(packageName, recommendations, heading)
+            else -> ShelfArt(key, recommendations, heading)
         }
         return ShelfRead(art, row.complete)
     }
 
     /** Up to [MAX_UP_NEXT] of what the user is in the middle of in [packageName], leaving out what they removed. */
-    private fun watchNext(packageName: String): List<Program> =
-        context.contentResolver.readPrograms(ProgramTable.WatchNext, packageName, MAX_UP_NEXT) { title, place ->
+    private fun watchNext(packageName: String, continuingOnly: Boolean): List<Program> =
+        context.contentResolver.readPrograms(ProgramTable.WatchNext, packageName, MAX_UP_NEXT, continuingOnly) { title, place ->
             removed.hides(packageName, title, place)
         }
 
@@ -200,4 +208,11 @@ class TopShelfRepository(
         private const val MAX_ROW = 10
         private const val MAX_CONTINUING = 12
     }
+}
+
+/** A full row can hold about 14 MiB of pixels. Budget for physical RAM as well as the app heap. */
+internal fun shelfCapacity(lowRam: Boolean, heapMb: Int, totalBytes: Long): Int = when {
+    lowRam || heapMb in 1..128 || totalBytes in 1..(1536L shl 20) -> 2
+    heapMb in 1..256 || totalBytes in 1..(2048L shl 20) -> 3
+    else -> 6
 }

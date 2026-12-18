@@ -146,6 +146,16 @@ internal fun AppearancePage(rows: SettingsRows, settings: LauncherSettings, view
             SettingsRow(
                 rows,
                 initial,
+                title = "Up Next Only",
+                hint = "Keep shows you’ve started and new or next episodes on the Top Shelf. Hide app recommendations and watchlists.",
+                value = onOff(settings.upNextOnly),
+                onClick = { viewModel.setUpNextOnly(!settings.upNextOnly) },
+            )
+        }
+        item {
+            SettingsRow(
+                rows,
+                initial,
                 title = "Clock",
                 hint = "Show the time in the corner of the home screen. It also opens Control Center.",
                 value = onOff(settings.showClock),

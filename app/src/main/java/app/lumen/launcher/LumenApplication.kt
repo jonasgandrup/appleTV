@@ -17,6 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -44,7 +47,14 @@ class AppContainer(context: Context) {
     })
     val wallpapers = WallpaperLibrary(context)
     val device = DeviceStatus(context)
-    val sounds by lazy { UiSounds(context) }
+    private val sounds by lazy { UiSounds(context) }
+
+    // SoundPool setup and creating the WAV files can block. Wait for the saved preference first.
+    val navigationSounds = settings.settings.map { it.navigationSounds }
+        .distinctUntilChanged()
+        .map { enabled -> if (enabled) sounds else null }
+        .flowOn(Dispatchers.IO)
+
     private var releaseRows: Job? = null
 
     init {

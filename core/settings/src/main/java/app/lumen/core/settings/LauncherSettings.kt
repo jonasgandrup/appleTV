@@ -25,6 +25,8 @@ data class LauncherSettings(
     val wallpaper: Wallpaper = Wallpaper.Default,
     /** Tint the background with the focused app's artwork. */
     val ambientBackdrop: Boolean = true,
+    /** Restrict the top shelf to shows in progress and next or new episodes. */
+    val upNextOnly: Boolean = false,
     val showClock: Boolean = true,
     /** Include apps without a TV (leanback) launcher activity. */
     val showPhoneApps: Boolean = false,

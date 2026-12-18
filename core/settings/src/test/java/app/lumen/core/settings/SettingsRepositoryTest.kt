@@ -25,6 +25,17 @@ class SettingsRepositoryTest {
         SettingsRepository(PreferenceDataStoreFactory.create(scope = scope) { folder.newFile("settings.preferences_pb") })
     }
 
+    @Test
+    fun `up next only is opt in and survives top shelf changes`() = runBlocking {
+        assertEquals(false, repository.settings.first().upNextOnly)
+        repository.setUpNextOnly(true)
+        repository.setAmbientBackdrop(false)
+        repository.setAmbientBackdrop(true)
+        assertEquals(true, repository.settings.first().upNextOnly)
+        repository.setUpNextOnly(false)
+        assertEquals(false, repository.settings.first().upNextOnly)
+    }
+
     @After
     fun tearDown() = scope.cancel()
 

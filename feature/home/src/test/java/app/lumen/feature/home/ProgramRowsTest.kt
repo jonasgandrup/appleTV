@@ -15,10 +15,43 @@ class ProgramRowsTest {
     private val stageApp = MutableStateFlow<String?>(null)
     private val readAhead = MutableStateFlow<List<String>>(emptyList())
     private val watchNextApps = MutableStateFlow<List<String>>(emptyList())
+    private val only = MutableStateFlow(false)
     private val onScreen = MutableStateFlow(true)
 
     private fun TestScope.rows() =
-        ProgramRows(source, backgroundScope, stageApp, readAhead, watchNextApps, onScreen).also { runCurrent() }
+        ProgramRows(source, backgroundScope, stageApp, readAhead, watchNextApps, onScreen, only).also { runCurrent() }
+
+    @Test
+    fun upNextOnlyDropsCachedSuggestionsAndIgnoresPreviewUpdates() = runTest {
+        stageApp.value = "a"
+        source.know("a", "Recommended")
+        val rows = rows()
+        assertEquals("Recommended", rows.shelfArt.value?.heading)
+        only.value = true
+        runCurrent()
+        assertNull(rows.shelfArt.value)
+        pass(STAGE_ROW_SETTLE_MS + RESUME_SETTLE_MS)
+        assertEquals(true, rows.shelfArt.value?.key?.upNextOnly)
+        source.programChanges.value++
+        pass(CHANGE_SETTLE_MS)
+        assertEquals(listOf("a"), source.reads)
+        source.watchNextChanges.value++
+        pass(CHANGE_SETTLE_MS)
+        assertEquals(listOf("a", "a"), source.reads)
+    }
+
+    @Test
+    fun smallCachesOnlyWarmTheClosestNeighbors() = runTest {
+        source.shelfLimit = 3
+        stageApp.value = "c"
+        readAhead.value = listOf("a", "b", "c", "d", "e", "f")
+        rows()
+        pass(READ_AHEAD_DELAY_MS)
+        assertEquals(listOf("c", "d", "b"), source.reads)
+        stageApp.value = "f"
+        pass(READ_AHEAD_DELAY_MS)
+        assertEquals(listOf("c", "d", "b", "f", "e"), source.reads)
+    }
 
     @Test
     fun theStageShowsWhatIsKnownAtOnceAndReadsOnceFocusRests() = runTest {

@@ -29,7 +29,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lumen.core.designsystem.LocalUiSounds
 import app.lumen.core.designsystem.LumenColors
-import app.lumen.core.settings.LauncherSettings
 import app.lumen.feature.home.HomeScreen
 import app.lumen.feature.home.HomeViewModel
 import app.lumen.feature.settings.SettingsScreen
@@ -60,7 +59,7 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
         controlCenterRequests.collect { destination = Destination.Home }
     }
 
-    val settings by container.settings.settings.collectAsStateWithLifecycle(LauncherSettings())
+    val sounds by container.navigationSounds.collectAsStateWithLifecycle(null)
     // Keeps the home screen's scroll position while Settings is open, so coming back lands where it left off.
     val saved = rememberSaveableStateHolder()
     // Where the Settings tile was when it was selected, as a place on the screen, so Settings can grow
@@ -74,7 +73,7 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
     }
 
     // Only touched with click sounds on, so they're never set up, nor their sounds made, for someone who turned them off.
-    CompositionLocalProvider(LocalUiSounds provides if (settings.navigationSounds) container.sounds else null) {
+    CompositionLocalProvider(LocalUiSounds provides sounds) {
         AnimatedContent(
             targetState = destination,
             transitionSpec = {

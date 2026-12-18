@@ -126,7 +126,9 @@ class ReadWhenToldTest {
         assertEquals(1, reads)
 
         show()
-        pass(RESUME_SETTLE_MS)
+        pass(UPDATED_RETURN_MS - 1)
+        assertEquals(1, reads)
+        pass(1)
         assertEquals(2, reads)
         pass(A_LONG_WHILE)
         assertEquals(2, reads)

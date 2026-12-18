@@ -3,6 +3,7 @@ package app.lumen.feature.home
 import android.graphics.Bitmap
 import app.lumen.core.apps.ProgramSource
 import app.lumen.core.apps.ShelfArt
+import app.lumen.core.apps.ShelfKey
 import app.lumen.core.apps.UpNextItem
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * the home screen reads and when it doesn't.
  */
 internal class FakeProgramSource : ProgramSource {
+    override var shelfLimit = 6
     override var hasPermission = true
     override var trustsChanges = true
     override val watchNextChanges = MutableStateFlow(0)
@@ -27,28 +29,30 @@ internal class FakeProgramSource : ProgramSource {
     /** Runs during each read of a row, as an app could publish while it's being read. */
     var duringRead: (String) -> Unit = {}
 
-    private val known = mutableMapOf<String, ShelfArt>()
-    private val stale = mutableSetOf<String>()
+    private val known = mutableMapOf<ShelfKey, ShelfArt>()
+    private val stale = mutableSetOf<ShelfKey>()
 
     /** Makes [packageName]'s row known, as if read earlier; [fresh] says whether it still stands. */
     fun know(packageName: String, heading: String, fresh: Boolean = true) {
-        known[packageName] = art(packageName, heading)
-        if (fresh) stale -= packageName else stale += packageName
+        val key = ShelfKey(packageName)
+        known[key] = art(key, heading)
+        if (fresh) stale -= key else stale += key
     }
 
-    override fun peek(packageName: String): ShelfArt? = known[packageName]
+    override fun peek(key: ShelfKey): ShelfArt? = known[key]
 
-    override suspend fun load(packageName: String): ShelfArt? =
-        known[packageName]?.takeIf { packageName !in stale } ?: refresh(packageName)
+    override suspend fun load(key: ShelfKey): ShelfArt? =
+        known[key]?.takeIf { key !in stale } ?: refresh(key)
 
-    override suspend fun refresh(packageName: String): ShelfArt {
+    override suspend fun refresh(key: ShelfKey): ShelfArt {
+        val packageName = key.packageName
         reads += packageName
         duringRead(packageName)
-        stale -= packageName
-        return art(packageName, "read ${reads.size}").also { known[packageName] = it }
+        stale -= key
+        return art(key, "read ${reads.size}").also { known[key] = it }
     }
 
-    override fun isIncomplete(packageName: String) = packageName in incomplete
+    override fun isIncomplete(key: ShelfKey) = key.packageName in incomplete
 
     override fun expireAll() {
         expiredAll++
@@ -72,7 +76,7 @@ internal class FakeProgramSource : ProgramSource {
         programChanges.value++
     }
 
-    private fun art(packageName: String, heading: String) = ShelfArt(packageName, emptyList(), heading)
+    private fun art(key: ShelfKey, heading: String) = ShelfArt(key, emptyList(), heading)
 }
 
 /** A program in [packageName] called [title], with blank art. */

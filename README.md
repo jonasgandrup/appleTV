@@ -10,6 +10,8 @@ Atrium replaces the Google TV home screen with one modelled on Apple TV's, inclu
 
 Move along the top row and each app shows its own row above it, as Apple TV's Top Shelf does: what you're in the middle of in that app, labelled **Up Next**, then what it recommends. Behind it, the screen takes on a soft blur of the program in focus, and the tops of the row below peek in at the bottom edge.
 
+Turn on **Settings → Appearance → Up Next Only** to limit the Top Shelf to programs in progress and next or new episodes. Atrium skips app preview channels and excludes watchlist entries. An app with nothing to resume can have an empty row. This setting starts off.
+
 Press **Up** to move into the row. The program in focus shows its title and where you are, or how long it is, and **Select** plays it.
 
 | The top row | In an app's row |

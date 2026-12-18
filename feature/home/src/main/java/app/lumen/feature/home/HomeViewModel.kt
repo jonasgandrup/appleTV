@@ -97,6 +97,7 @@ class HomeViewModel(
         },
         watchNextApps = state.map { current -> current.allApps.filter(AppInfo::isTvApp).map(AppInfo::packageName) },
         onScreen = shown,
+        upNextOnly = state.map { it.settings.upNextOnly },
     )
 
     /** The stage's row of programs; check its package against [hero] before showing it. See [ProgramRows.shelfArt]. */

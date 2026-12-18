@@ -4,12 +4,18 @@ import android.graphics.Bitmap
 import android.net.Uri
 import kotlinx.coroutines.flow.StateFlow
 
+/** Never serve a cached row of recommendations to someone who has just switched them off. */
+data class ShelfKey(val packageName: String, val upNextOnly: Boolean = false)
+
 /**
  * What apps publish to the TV provider, as the home screen reads it: each app's row of programs and
  * Continue Watching across them, with word of when either changes. [TopShelfRepository] reads the real
  * provider; whatever decides when to read needs only this, so it can be tried against a stand-in.
  */
 interface ProgramSource {
+    /** Includes the focused app. Read-ahead must fit in the remaining slots. */
+    val shelfLimit: Int
+
     /** Whether programs can be read at all; a read without this found nothing and should be done again. */
     val hasPermission: Boolean
 
@@ -25,17 +31,17 @@ interface ProgramSource {
     /** Goes up each time an app changes anything it publishes: what an app's own row shows. */
     val programChanges: StateFlow<Int>
 
-    /** The row last read for [packageName], without reading anything, or null. */
-    fun peek(packageName: String): ShelfArt?
+    /** The row last read for [key], without reading anything, or null. */
+    fun peek(key: ShelfKey): ShelfArt?
 
-    /** [packageName]'s row: as last read while that still stands, otherwise read again. */
-    suspend fun load(packageName: String): ShelfArt?
+    /** [key]'s row: as last read while that still stands, otherwise read again. */
+    suspend fun load(key: ShelfKey): ShelfArt?
 
-    /** [packageName]'s row, read again whatever was read before. */
-    suspend fun refresh(packageName: String): ShelfArt?
+    /** [key]'s row, read again whatever was read before. */
+    suspend fun refresh(key: ShelfKey): ShelfArt?
 
-    /** True when the last read of [packageName] came up short, so another try is worthwhile. */
-    fun isIncomplete(packageName: String): Boolean
+    /** True when the last read of [key] came up short, so another try is worthwhile. */
+    fun isIncomplete(key: ShelfKey): Boolean
 
     /** Everything is read again the next time it's asked for. */
     fun expireAll()
@@ -52,11 +58,13 @@ interface ProgramSource {
  * the middle of in it, then what it recommends.
  */
 class ShelfArt(
-    val packageName: String,
+    val key: ShelfKey,
     val recommendations: List<UpNextItem>,
     /** "Up Next" when the row starts with what the user is watching, else "Recommended". */
     val heading: String,
-)
+) {
+    val packageName get() = key.packageName
+}
 
 /** A program shown as a tile, in Continue Watching or in an app's recommendations. */
 class UpNextItem(

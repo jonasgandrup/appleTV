@@ -106,9 +106,12 @@ fun HomeScreen(
     val hero = viewModel.hero.collectAsStateWithLifecycle()
     val shelfArt = viewModel.shelfArt.collectAsStateWithLifecycle()
     // The focused app's own art, once it has arrived; the last app's stays out of it until then.
-    val heroArt = remember { derivedStateOf { shelfArt.value?.takeIf { it.packageName == hero.value?.packageName } } }
+    val only = state.settings.upNextOnly
+    val heroArt = remember(only) {
+        derivedStateOf { shelfArt.value?.takeIf { it.packageName == hero.value?.packageName && it.key.upNextOnly == only } }
+    }
     // An app with only thumbnails lights the stage with the one in focus, or else its first.
-    val stageGlow = remember {
+    val stageGlow = remember(heroArt) {
         derivedStateOf {
             val items = heroArt.value?.recommendations.orEmpty()
             (ui.focusedRecommendation.value?.takeIf { it in items } ?: items.firstOrNull())?.glow
@@ -219,15 +222,16 @@ fun HomeScreen(
             )
 
             Box(Modifier.fillMaxSize()) {
-                StageTitle(
-                    hero = hero,
-                    shelfArt = shelfArt,
-                    visible = !ui.browsingBelow && !editor.editing,
-                    firstRowTile = ui.recommendationsFirstTile,
-                    onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
-                    onRecommendationFocused = { ui.focusedRecommendation.value = it },
-                    modifier = Modifier.fillMaxWidth().height(stageHeight),
-                )
+                androidx.compose.runtime.key(only) {
+                    StageTitle(
+                        shelfArt = heroArt,
+                        visible = !ui.browsingBelow && !editor.editing,
+                        firstRowTile = ui.recommendationsFirstTile,
+                        onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
+                        onRecommendationFocused = { ui.focusedRecommendation.value = it },
+                        modifier = Modifier.fillMaxWidth().height(stageHeight),
+                    )
+                }
 
                 // The rows wait for the apps, rather than showing an empty top row and a lone Settings tile that the apps
                 // then arrive around.
@@ -364,7 +368,6 @@ private fun StageBackdrop(
 
 @Composable
 private fun StageTitle(
-    hero: State<AppInfo?>,
     shelfArt: State<ShelfArt?>,
     visible: Boolean,
     firstRowTile: FocusRequester,
@@ -372,9 +375,8 @@ private fun StageTitle(
     onRecommendationFocused: (UpNextItem) -> Unit,
     modifier: Modifier,
 ) {
-    val app = hero.value
     Hero(
-        shelfArt = shelfArt.value?.takeIf { it.packageName == app?.packageName },
+        shelfArt = shelfArt.value,
         visible = visible,
         firstRowTile = firstRowTile,
         onProgramOptions = onProgramOptions,

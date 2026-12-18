@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // A replaced task can stop after its successor has already taken the screen.
+        if (live?.get() !== this) return
         // The screen going off stops this too, but then nothing else wants the memory.
         val asleep = !getSystemService(PowerManager::class.java).isInteractive
         (application as LumenApplication).container.onHidden(asleep)

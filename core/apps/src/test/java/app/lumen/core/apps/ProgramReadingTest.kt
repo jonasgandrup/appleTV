@@ -2,6 +2,7 @@ package app.lumen.core.apps
 
 import android.database.MatrixCursor
 import android.media.tv.TvContract.PreviewPrograms
+import android.media.tv.TvContract.WatchNextPrograms
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +18,20 @@ class ProgramReadingTest {
 
     private fun add(title: String?, rank: Long?, art: String? = "content://art/poster") {
         cursor.addRow(arrayOf<Any?>(title, rank, art))
+    }
+
+    @Test
+    fun watchlistsCannotDisplaceEpisodesWhenOnlyContinuing() {
+        val watch = MatrixCursor(
+            arrayOf(
+                WatchNextPrograms.COLUMN_TITLE, WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS,
+                WatchNextPrograms.COLUMN_POSTER_ART_URI, WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE,
+            ),
+        )
+        watch.addRow(arrayOf<Any>("Watchlist", 99, "content://art/a", WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST))
+        watch.addRow(arrayOf<Any>("Episode", 2, "content://art/b", WatchNextPrograms.WATCH_NEXT_TYPE_NEXT))
+        val row = watch.use { it.bestPrograms(ProgramTable.WatchNext, 1, continuingOnly = true) { _, _ -> false } }
+        assertEquals(listOf("Episode"), row.map { it.title })
     }
 
     @Test

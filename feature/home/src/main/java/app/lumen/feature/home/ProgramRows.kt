@@ -2,6 +2,7 @@ package app.lumen.feature.home
 
 import app.lumen.core.apps.ProgramSource
 import app.lumen.core.apps.ShelfArt
+import app.lumen.core.apps.ShelfKey
 import app.lumen.core.apps.UpNextItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -35,6 +37,7 @@ internal class ProgramRows(
     watchNextApps: Flow<List<String>>,
     /** Whether the home screen is in front. Nothing is read while it isn't. */
     private val onScreen: Flow<Boolean>,
+    upNextOnly: Flow<Boolean>,
 ) {
     private val stageRow = MutableStateFlow<ShelfArt?>(null)
     private val continuing = MutableStateFlow<List<UpNextItem>>(emptyList())
@@ -49,8 +52,15 @@ internal class ProgramRows(
     val continueWatching: StateFlow<List<UpNextItem>> = continuing.asStateFlow()
 
     init {
-        scope.launch { stageApp.distinctUntilChanged().collectLatest { keepStageRow(it) } }
-        scope.launch { readAhead.distinctUntilChanged().collectLatest { readAhead(it) } }
+        scope.launch {
+            combine(stageApp, upNextOnly) { app, only -> app?.let { ShelfKey(it, only) } }
+                .distinctUntilChanged().collectLatest { keepStageRow(it) }
+        }
+        scope.launch {
+            combine(stageApp, readAhead, upNextOnly) { focused, apps, only ->
+                nearbyApps(focused, apps, source.shelfLimit).map { ShelfKey(it, only) }
+            }.distinctUntilChanged().collectLatest { readAhead(it) }
+        }
         scope.launch { watchNextApps.distinctUntilChanged().collectLatest { keepContinueWatching(it) } }
     }
 
@@ -68,27 +78,28 @@ internal class ProgramRows(
      * app a moment, so gliding along the top row doesn't read every app passed; and from then on, read
      * again whenever an app changes what it publishes.
      */
-    private suspend fun keepStageRow(app: String?) {
+    private suspend fun keepStageRow(app: ShelfKey?) {
         stageRow.value = app?.let(source::peek)
         if (app == null) return
         delay(STAGE_ROW_SETTLE_MS)
         onScreen.first { it }
         // Taken before reading, so a change that lands during the read is read again.
-        val readAt = source.programChanges.value
+        val changes = if (app.upNextOnly) source.watchNextChanges else source.programChanges
+        val readAt = changes.value
         stageRow.value = source.load(app)
         // A picture that wouldn't download is tried again a few times: the provider can't say when the network's back.
         var retries = STAGE_ROW_RETRIES
         while (retries-- > 0 && source.isIncomplete(app)) {
             // A real update takes precedence over waiting for the next artwork retry.
-            val changed = withTimeoutOrNull(STAGE_ROW_RETRY_MS) { source.programChanges.first { it != readAt } }
+            val changed = withTimeoutOrNull(STAGE_ROW_RETRY_MS) { changes.first { it != readAt } }
             if (changed != null) break
             onScreen.first { it }
-            if (source.programChanges.value != readAt) break
+            if (changes.value != readAt) break
             stageRow.value = source.refresh(app)
         }
         readWhenTold(
             onScreen,
-            source.programChanges,
+            changes,
             { source.trustsChanges },
             STAGE_ROW_RECHECK_MS,
             readAt = if (source.hasPermission) readAt else NOTHING_READ,
@@ -106,7 +117,7 @@ internal class ProgramRows(
      * moment late, with its pictures decoded while the top row is still moving. Rows already read aren't
      * touched: they show at once on arrival and keep themselves current from there.
      */
-    private suspend fun readAhead(apps: List<String>) {
+    private suspend fun readAhead(apps: List<ShelfKey>) {
         if (apps.isEmpty()) return
         onScreen.distinctUntilChanged().collectLatest { shown ->
             if (!shown) return@collectLatest
@@ -125,6 +136,21 @@ internal class ProgramRows(
             val row = source.continueWatching(apps, previous)
             // A removal during the read wins. Its notification will start a fresh read.
             continuing.compareAndSet(previous, row) && source.hasPermission
+        }
+    }
+}
+
+/** Reserve a slot for focus and warm its closest neighbors, starting to the right. */
+private fun nearbyApps(focused: String?, apps: List<String>, limit: Int): List<String> {
+    if (focused == null) return apps.take(limit)
+    val index = apps.indexOf(focused)
+    if (index < 0) return apps.take(limit - 1)
+    return buildList {
+        for (step in 1 until apps.size) {
+            if (size >= limit - 1) break
+            apps.getOrNull(index + step)?.let { add(it) }
+            if (size >= limit - 1) break
+            apps.getOrNull(index - step)?.let { add(it) }
         }
     }
 }
@@ -159,7 +185,8 @@ internal suspend fun readWhenTold(
         away = false
         // Waking the TV, Google TV's own home can take the screen several times over; work starts
         // only once Atrium has kept it a moment, rather than again on every return.
-        delay(RESUME_SETTLE_MS)
+        val pending = returned && lastRead != NOTHING_READ && changes.value != lastRead && trusted()
+        delay(if (pending) UPDATED_RETURN_MS else RESUME_SETTLE_MS)
         var heard = false
         // Each change cancels whatever the last one started, so a burst of them ends in one read.
         changes.collectLatest { count ->
@@ -182,7 +209,9 @@ internal suspend fun readWhenTold(
 
 /** For a [readWhenTold] whose caller hasn't read anything yet. */
 internal const val NOTHING_READ = -1
-/** How long the home screen has to stay in front before anything is read. */
+/** A known change while away needs only a short pause for focus to settle. */
+internal const val UPDATED_RETURN_MS = 250L
+/** First show and fallback checks wait for the TV to finish waking up. */
 internal const val RESUME_SETTLE_MS = 1_000L
 /** Apps write several programs in one go: they're read once, after the last. */
 internal const val CHANGE_SETTLE_MS = 1_000L

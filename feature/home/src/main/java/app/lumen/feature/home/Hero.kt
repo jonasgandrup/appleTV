@@ -18,7 +18,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,7 +47,6 @@ import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.ShelfArt
 import app.lumen.core.apps.UpNextItem
 import app.lumen.core.designsystem.LiveFrost
-import app.lumen.core.designsystem.LumenColors
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.WallpaperBackground
 import app.lumen.core.designsystem.backgroundFrosted
@@ -177,11 +175,12 @@ internal fun Backdrop(
             // A transparent bake has nothing to frost by itself; glass falls back to the wallpaper's frost.
             val opaque = baked.takeUnless { it.hasAlpha() }
             // Already soft enough for the dock's glass to bend, so it needs no blur of its own.
-            val clear = opaque
+            val image = baked.asImageBitmap()
             val background = opaque?.backgroundFrosted()
             // Starts handing the pictures to the graphics chip now, rather than on the frame that first shows them.
-            listOfNotNull(baked, clear, background).forEach(Bitmap::prepareToDraw)
-            Triple(baked.asImageBitmap(), clear?.asImageBitmap(), background?.asImageBitmap())
+            baked.prepareToDraw()
+            background?.prepareToDraw()
+            Triple(image, image.takeIf { opaque != null }, background?.asImageBitmap())
         }.also { recent[key] = it }
         val opaque = !next.hasAlpha
         coversWallpaper = coversWallpaper && opaque
@@ -201,7 +200,8 @@ internal fun Backdrop(
         coversWallpaper = opaque
     }
 
-    Box(Modifier.fillMaxSize().background(LumenColors.Background)) {
+    // The root already paints the same base color behind this full-screen stage.
+    Box(Modifier.fillMaxSize()) {
         if (wallpaper is Wallpaper.Image && !coversWallpaper) WallpaperBackground(wallpaper, Modifier.fillMaxSize())
         Spacer(
             Modifier.fillMaxSize().drawBehind {
