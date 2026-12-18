@@ -100,12 +100,12 @@ internal class ProgramRows(
         readWhenTold(
             onScreen,
             changes,
-            { source.trustsChanges },
+            { source.trustsChanges(app.upNextOnly) },
             STAGE_ROW_RECHECK_MS,
             readAt = if (source.hasPermission) readAt else NOTHING_READ,
         ) {
             // Until the provider's word can be relied on, any app's row may be out of date by now.
-            if (!source.trustsChanges) source.expireAll()
+            if (!source.trustsChanges(app.upNextOnly)) source.expireAll()
             stageRow.value = source.refresh(app)
             source.hasPermission
         }
@@ -131,7 +131,7 @@ internal class ProgramRows(
         // A hidden or uninstalled app leaves immediately, even when it was the last TV app.
         continuing.update { row -> row.filter { it.packageName in apps } }
         if (apps.isEmpty()) return
-        readWhenTold(onScreen, source.watchNextChanges, { source.trustsChanges }, CONTINUE_RECHECK_MS) {
+        readWhenTold(onScreen, source.watchNextChanges, { source.trustsChanges(upNextOnly = true) }, CONTINUE_RECHECK_MS) {
             val previous = continuing.value
             val row = source.continueWatching(apps, previous)
             // A removal during the read wins. Its notification will start a fresh read.

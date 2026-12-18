@@ -14,7 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 internal class FakeProgramSource : ProgramSource {
     override var shelfLimit = 6
     override var hasPermission = true
-    override var trustsChanges = true
+    var trustsChanges = true
+    override fun trustsChanges(upNextOnly: Boolean) = trustsChanges
     override val watchNextChanges = MutableStateFlow(0)
     override val programChanges = MutableStateFlow(0)
 
@@ -80,7 +81,7 @@ internal class FakeProgramSource : ProgramSource {
 }
 
 /** A program in [packageName] called [title], with blank art. */
-internal fun program(packageName: String, title: String): UpNextItem {
+internal fun program(packageName: String, title: String, progress: Float? = null): UpNextItem {
     val art = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
-    return UpNextItem(packageName, title, art, art, detail = null, badge = null, intentUri = null, place = "", art = emptyList(), progress = null)
+    return UpNextItem(packageName, title, art, art, detail = null, badge = null, intentUri = null, place = "", art = emptyList(), progress = progress)
 }

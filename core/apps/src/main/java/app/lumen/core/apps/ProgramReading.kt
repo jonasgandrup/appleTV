@@ -37,13 +37,45 @@ internal fun ContentResolver.readPrograms(
 ): List<Program> {
     // The provider rejects selections from apps without full EPG access; it filters by this parameter instead.
     val uri = table.uri.buildUpon().appendQueryParameter("package", packageName).build()
-    val isWatchNext = table == ProgramTable.WatchNext
-    val projection = arrayOf(
-        TITLE, POSTER_URI, POSTER_ASPECT, THUMBNAIL_URI, THUMBNAIL_ASPECT, INTENT_URI, POSITION, DURATION,
-        SEASON, EPISODE, table.rankColumn,
-    ) + if (isWatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()
-    val cursor = query(uri, projection, null, null, null) ?: error("No cursor for $table")
+    val cursor = query(uri, table.projection(), null, null, null) ?: error("No cursor for $table")
     return cursor.use { it.bestPrograms(table, limit, continuingOnly, hidden) }
+}
+
+private fun ProgramTable.projection() = arrayOf(
+    TITLE, POSTER_URI, POSTER_ASPECT, THUMBNAIL_URI, THUMBNAIL_ASPECT, INTENT_URI, POSITION, DURATION,
+    SEASON, EPISODE, rankColumn,
+) + if (this == ProgramTable.WatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()
+
+/** One provider round trip for all visible TV apps. Ignore other packages before reading their titles or art. */
+internal fun ContentResolver.readContinuing(
+    apps: List<String>,
+    perApp: Int,
+    hidden: (String, String, String) -> Boolean,
+): List<Pair<String, Program>> {
+    val table = ProgramTable.WatchNext
+    val columns = table.projection() + WatchNextPrograms.COLUMN_PACKAGE_NAME
+    val cursor = query(table.uri, columns, null, null, null) ?: error("No Watch Next cursor")
+    return cursor.use { it.continuingByApp(apps, perApp, hidden) }
+}
+
+internal fun Cursor.continuingByApp(
+    apps: List<String>,
+    perApp: Int,
+    hidden: (String, String, String) -> Boolean,
+): List<Pair<String, Program>> {
+    val owner = getColumnIndexOrThrow(WatchNextPrograms.COLUMN_PACKAGE_NAME)
+    if (count == 0 || perApp == 0) return emptyList()
+    val rows = apps.associateWith { app ->
+        ProgramRow(perApp) { title, place -> hidden(app, title, place) }
+    }
+    collectPrograms(ProgramTable.WatchNext, perApp, continuingOnly = true) {
+        val app = getString(owner)
+        // Some TV providers omit ownership. Fall back to package-specific queries on those devices.
+        check(!app.isNullOrBlank()) { "Watch Next omitted package name" }
+        rows[app]
+    }
+    // Preserve app order for equal timestamps, even when the provider interleaves their entries.
+    return rows.flatMap { (app, row) -> row.best.map { app to it } }
 }
 
 /** Keep only the best few rows. Equal ranks stay in provider order, including at the cutoff. */
@@ -53,35 +85,82 @@ internal fun Cursor.bestPrograms(
     continuingOnly: Boolean = false,
     hidden: (String, String) -> Boolean,
 ): List<Program> {
-    if (limit == 0) return emptyList()
+    if (limit == 0 || count == 0) return emptyList()
+    val row = ProgramRow(limit, hidden)
+    collectPrograms(table, limit, continuingOnly) { row }
+    return row.best
+}
+
+private class ProgramRow(limit: Int, val hidden: (String, String) -> Boolean) {
     val best = ArrayList<Program>(limit)
+}
+
+/** The common case after a row fills only reads one number per remaining program. */
+private inline fun Cursor.collectPrograms(
+    table: ProgramTable,
+    limit: Int,
+    continuingOnly: Boolean,
+    destination: () -> ProgramRow?,
+) {
+    val reader = ProgramCursor(this, table)
     val rankIndex = getColumnIndex(table.rankColumn)
     while (moveToNext()) {
+        val row = destination() ?: continue
+        val best = row.best
         val rank = if (rankIndex < 0 || isNull(rankIndex)) 0L else getLong(rankIndex)
-        // Once the row fills, most programs need no URI parsing, captions or other column reads.
         if (best.size == limit && rank <= best.last().rank) continue
-        val program = readProgram(table, rank, hidden) ?: continue
+        val program = reader.read(rank, row.hidden) ?: continue
         if (continuingOnly && !program.isContinuing) continue
         if (best.size == limit) best.removeAt(best.lastIndex)
         val before = best.indexOfFirst { it.rank < rank }
         best.add(if (before < 0) best.size else before, program)
     }
-    return best
 }
 
-private fun Cursor.readProgram(table: ProgramTable, rank: Long, hidden: (String, String) -> Boolean): Program? {
-    val title = stringOrNull(TITLE)?.takeIf(String::isNotBlank) ?: return null
-    val art = landscapeArt(this)
-    if (art.isEmpty()) return null
-    val position = longOrZero(POSITION)
-    val episode = episodeLabel(stringOrNull(SEASON), stringOrNull(EPISODE))
-    val place = placeOf(episode, position)
-    if (hidden(title, place)) return null
-    val duration = longOrZero(DURATION)
-    val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
-    val type = if (table == ProgramTable.WatchNext) intOrNull(WATCH_NEXT_TYPE) else null
-    val caption = caption(type, position, duration, episode)
-    return Program(title, art, rank, stringOrNull(INTENT_URI), progress, caption.detail, caption.badge, type, place)
+/** Resolve column names once per cursor. Some providers omit optional columns. */
+private class ProgramCursor(private val cursor: Cursor, table: ProgramTable) {
+    private val titleIndex = cursor.getColumnIndex(TITLE)
+    private val poster = cursor.getColumnIndex(POSTER_URI)
+    private val posterAspect = cursor.getColumnIndex(POSTER_ASPECT)
+    private val thumbnail = cursor.getColumnIndex(THUMBNAIL_URI)
+    private val thumbnailAspect = cursor.getColumnIndex(THUMBNAIL_ASPECT)
+    private val intent = cursor.getColumnIndex(INTENT_URI)
+    private val positionIndex = cursor.getColumnIndex(POSITION)
+    private val durationIndex = cursor.getColumnIndex(DURATION)
+    private val season = cursor.getColumnIndex(SEASON)
+    private val episodeIndex = cursor.getColumnIndex(EPISODE)
+    private val typeIndex = if (table == ProgramTable.WatchNext) cursor.getColumnIndex(WATCH_NEXT_TYPE) else -1
+
+    fun read(rank: Long, hidden: (String, String) -> Boolean): Program? {
+        val title = stringOrNull(titleIndex)?.takeIf(String::isNotBlank) ?: return null
+        val cover = landscapeArt(poster, posterAspect)
+        val preview = landscapeArt(thumbnail, thumbnailAspect)
+        val art = when {
+            cover == null -> listOf(preview ?: return null)
+            preview == null || preview == cover -> listOf(cover)
+            else -> listOf(cover, preview)
+        }
+        val position = longOrZero(positionIndex)
+        val episode = episodeLabel(stringOrNull(season), stringOrNull(episodeIndex))
+        val place = placeOf(episode, position)
+        if (hidden(title, place)) return null
+        val duration = longOrZero(durationIndex)
+        val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
+        val type = intOrNull(typeIndex)
+        val caption = caption(type, position, duration, episode)
+        return Program(title, art, rank, stringOrNull(intent), progress, caption.detail, caption.badge, type, place)
+    }
+
+    private fun landscapeArt(uriColumn: Int, aspectColumn: Int): Uri? {
+        val uri = stringOrNull(uriColumn)?.takeIf(String::isNotBlank) ?: return null
+        val aspect = intOrNull(aspectColumn)
+        return if (aspect == null || aspect in LANDSCAPE_ASPECTS) uri.toUri() else null
+    }
+
+    private fun present(index: Int) = index >= 0 && !cursor.isNull(index)
+    private fun stringOrNull(index: Int) = if (present(index)) cursor.getString(index) else null
+    private fun intOrNull(index: Int) = if (present(index)) cursor.getInt(index) else null
+    private fun longOrZero(index: Int) = if (present(index)) cursor.getLong(index) else 0L
 }
 
 /** The art at [uri], from the web or from the app that published it. */
@@ -93,25 +172,6 @@ internal fun ContentResolver.openArt(uri: Uri): InputStream = when (uri.scheme) 
     }
     else -> openInputStream(uri) ?: error("Can't open $uri")
 }
-
-/** The poster and thumbnail, each if it's landscape. Portrait art would be cropped to a sliver in a wide tile. */
-private fun landscapeArt(c: Cursor): List<Uri> {
-    fun art(uriColumn: String, aspectColumn: String): Uri? {
-        val uri = c.stringOrNull(uriColumn)?.takeIf { it.isNotBlank() } ?: return null
-        val aspect = c.intOrNull(aspectColumn)
-        return uri.toUri().takeIf { aspect == null || aspect in LANDSCAPE_ASPECTS }
-    }
-    return listOfNotNull(art(POSTER_URI, POSTER_ASPECT), art(THUMBNAIL_URI, THUMBNAIL_ASPECT)).distinct()
-}
-
-private fun Cursor.stringOrNull(column: String): String? =
-    getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let(::getString)
-
-private fun Cursor.intOrNull(column: String): Int? =
-    getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let(::getInt)
-
-private fun Cursor.longOrZero(column: String): Long =
-    getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let(::getLong) ?: 0L
 
 private const val TITLE = PreviewPrograms.COLUMN_TITLE
 private const val POSTER_URI = PreviewPrograms.COLUMN_POSTER_ART_URI

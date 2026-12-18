@@ -21,6 +21,36 @@ class ProgramReadingTest {
     }
 
     @Test
+    fun combinedQueryPreservesPerAppLimitsRemovalsAndTieOrder() {
+        val watch = MatrixCursor(
+            arrayOf(
+                WatchNextPrograms.COLUMN_PACKAGE_NAME, WatchNextPrograms.COLUMN_TITLE,
+                WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS,
+                WatchNextPrograms.COLUMN_POSTER_ART_URI, WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE,
+            ),
+        )
+        fun add(app: String, title: String, rank: Int, type: Int = WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
+            watch.addRow(arrayOf<Any>(app, title, rank, "content://art/$title", type))
+        }
+        add("b", "Shared", 6)
+        add("b", "Older", 2)
+        add("a", "Shared", 12)
+        add("a", "Hidden", 10, WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST)
+        add("a", "First", 6)
+        add("a", "Second", 6)
+        add("unlisted", "Private", 40)
+        val seen = mutableSetOf<String>()
+        val rows = watch.use {
+            it.continuingByApp(listOf("a", "b"), perApp = 1) { app, title, _ ->
+                seen += app
+                app == "a" && title == "Shared"
+            }
+        }
+        assertEquals(setOf("a", "b"), seen)
+        assertEquals(listOf("a" to "First", "b" to "Shared"), pickContinuing(rows, 12).map { it.first to it.second.title })
+    }
+
+    @Test
     fun watchlistsCannotDisplaceEpisodesWhenOnlyContinuing() {
         val watch = MatrixCursor(
             arrayOf(

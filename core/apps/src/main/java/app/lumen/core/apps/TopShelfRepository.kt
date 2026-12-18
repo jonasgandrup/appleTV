@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 
@@ -46,6 +47,7 @@ class TopShelfRepository(
     /** Programs the user removed. See [removeProgram]. */
     private val removed = RemovedPrograms(removals, scope)
 
+    private val watchNextReader = WatchNextReader(this.context.contentResolver, removed::hides)
     private val watchNextChanged = MutableStateFlow(0)
     private val anythingChanged = MutableStateFlow(0)
 
@@ -58,14 +60,12 @@ class TopShelfRepository(
     /** Goes up each time an app changes anything it publishes, Watch Next or preview channels: what an app's own row shows. */
     override val programChanges: StateFlow<Int> = anythingChanged.asStateFlow()
 
-    /**
-     * Whether [watchNextChanges] and [programChanges] can be relied on alone. True from the first time the
-     * provider is heard from, which shows its word reaches this app. Until then, rows are also read on
-     * coming back from an app, as they always were.
-     */
-    @Volatile
-    override var trustsChanges: Boolean = false
-        private set
+    // A provider can publish preview notifications while remaining silent about playback.
+    // User removals also increment the row counters, so those counters alone cannot prove delivery.
+    @Volatile private var heardWatchNext = false
+    @Volatile private var heardPreview = false
+
+    override fun trustsChanges(upNextOnly: Boolean) = heardWatchNext && (upNextOnly || heardPreview)
 
     /**
      * Told by the provider whenever an app adds, changes or removes a program, on one of the provider's
@@ -74,7 +74,7 @@ class TopShelfRepository(
      */
     private inner class Changes(private val watchNext: Boolean) : ContentObserver(null) {
         override fun onChange(selfChange: Boolean) {
-            trustsChanges = true
+            if (watchNext) heardWatchNext = true else heardPreview = true
             cache.expireAll(includeUpNextOnly = watchNext)
             announce(watchNext)
         }
@@ -105,7 +105,7 @@ class TopShelfRepository(
     override suspend fun refresh(key: ShelfKey): ShelfArt? = readRow(key, force = true)
 
     private suspend fun readRow(key: ShelfKey, force: Boolean): ShelfArt? =
-        cache.read(key, force, trustsChanges) { previous ->
+        cache.read(key, force, trustsChanges(key.upNextOnly)) { previous ->
             if (!hasPermission) return@read null
             removed.awaitRead()
             try {
@@ -139,20 +139,9 @@ class TopShelfRepository(
         if (!hasPermission) return emptyList()
         removed.awaitRead()
         return withContext(Dispatchers.IO) {
-            val failed = mutableSetOf<String>()
-            val found = packageNames.flatMap { app ->
-                val programs = try {
-                    watchNext(app, continuingOnly = true)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cannot read Watch Next for $app", e)
-                    failed += app
-                    emptyList()
-                }
-                programs.map { app to it }
-            }
-            val programs = pickContinuing(found, MAX_CONTINUING)
+            val (candidates, failed) = watchNextReader.across(packageNames)
+            ensureActive()
+            val programs = pickContinuing(candidates, MAX_CONTINUING)
             val items = tiles.load(programs, previous, large = false).items
             // No new ranking for apps whose query failed. Keep their old tiles after the fresh ones.
             if (failed.isEmpty()) items else (items + previous.filter { it.packageName in failed }).take(MAX_CONTINUING)
@@ -172,7 +161,7 @@ class TopShelfRepository(
 
     private suspend fun query(key: ShelfKey, previous: ShelfArt?): ShelfRead {
         val packageName = key.packageName
-        val watchNext = watchNext(packageName, continuingOnly = key.upNextOnly)
+        val watchNext = watchNextReader.forApp(packageName, continuingOnly = key.upNextOnly)
         val preview = if (key.upNextOnly) emptyList() else {
             context.contentResolver.readPrograms(ProgramTable.Preview, packageName, MAX_ROW)
         }
@@ -188,12 +177,6 @@ class TopShelfRepository(
         return ShelfRead(art, row.complete)
     }
 
-    /** Up to [MAX_UP_NEXT] of what the user is in the middle of in [packageName], leaving out what they removed. */
-    private fun watchNext(packageName: String, continuingOnly: Boolean): List<Program> =
-        context.contentResolver.readPrograms(ProgramTable.WatchNext, packageName, MAX_UP_NEXT, continuingOnly) { title, place ->
-            removed.hides(packageName, title, place)
-        }
-
     /** The art at [uri], or null if it can't be had. */
     private fun download(uri: Uri): ByteArray? =
         runCatching { context.contentResolver.openArt(uri).use(InputStream::readBytes) }.getOrNull()
@@ -203,7 +186,6 @@ class TopShelfRepository(
         const val PERMISSION = "android.permission.READ_TV_LISTINGS"
 
         private const val TAG = "TopShelf"
-        private const val MAX_UP_NEXT = 8
         /** About what fits across the screen twice, as tvOS's rows hold. */
         private const val MAX_ROW = 10
         private const val MAX_CONTINUING = 12

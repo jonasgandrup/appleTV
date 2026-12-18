@@ -19,11 +19,8 @@ interface ProgramSource {
     /** Whether programs can be read at all; a read without this found nothing and should be done again. */
     val hasPermission: Boolean
 
-    /**
-     * Whether [watchNextChanges] and [programChanges] can be relied on alone. Until then, rows are also
-     * read on coming back from an app, in case the provider never says.
-     */
-    val trustsChanges: Boolean
+    /** Until all relevant provider tables have sent a change, check the row on return as well. */
+    fun trustsChanges(upNextOnly: Boolean): Boolean
 
     /** Goes up each time an app changes its Watch Next, which is all Continue Watching shows. */
     val watchNextChanges: StateFlow<Int>
@@ -71,7 +68,7 @@ class UpNextItem(
     val packageName: String,
     val title: String,
     /**
-     * Tile art with the progress bar drawn in: 16:9, sized for the row it's shown in. Kept on the graphics
+     * 16:9 artwork, sized for the row it's shown in. Kept on the graphics
      * chip where it can be, so its pixels may be unreadable.
      */
     val thumbnail: Bitmap,
@@ -90,7 +87,8 @@ class UpNextItem(
     internal val place: String,
     /** The inputs baked into the two bitmaps. Other changes can reuse the pixels. */
     internal val art: List<Uri>,
-    internal val progress: Float?,
+    /** The UI draws this separately so a playback update never invalidates the artwork. */
+    val progress: Float?,
 ) {
     /**
      * Which program this is, staying the same as the user watches it, so a row can follow it as it moves.
