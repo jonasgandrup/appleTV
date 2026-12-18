@@ -2,6 +2,7 @@ package app.lumen.core.apps
 
 import android.graphics.Bitmap
 import android.net.Uri
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +37,51 @@ class ProgramTileLoaderTest {
     )
 
     @Test
+    fun lowMemoryBudgetCoversDownloadsThroughRenderingAcrossBothRows() = runBlocking {
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+        val bounded = ProgramTileLoader(
+            download = {
+                peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+                byteArrayOf(1)
+            },
+            render = { app, program, _, _ ->
+                active.decrementAndGet()
+                program.tile(app, bitmap, null)
+            },
+            maxActiveTiles = 2,
+        )
+        val programs = List(12) { "app.$it" to show(art = listOf(Uri.parse("content://poster/$it"))) }
+        val shelf = async { bounded.load(programs.take(10), emptyList(), large = true) }
+        val continuing = bounded.load(programs, emptyList(), large = false)
+        assertEquals(10, shelf.await().items.size)
+        assertEquals(12, continuing.items.size)
+        assertEquals(0, active.get())
+        assertTrue(peak.get() in 1..2)
+    }
+
+    @Test
+    fun twelveProgressUpdatesNeedNoNewArtworkEvenOffline() = runBlocking {
+        val apps = (1..12).map { "tv.$it" }
+        fun programs(progress: Float?) = apps.map { app ->
+            app to show(art = listOf(Uri.parse("content://art/$app")), progress = progress)
+        }
+        val row = loader.load(programs(null), emptyList(), large = false).items
+        val offline = ProgramTileLoader(download = { error("unexpected download") })
+        val updated = offline.load(programs(0.75f), row, large = false)
+        assertTrue(updated.complete)
+        assertEquals(12, updated.items.size)
+        assertEquals(12, renders.get())
+        assertEquals(12, downloads.size)
+        updated.items.forEachIndexed { index, item ->
+            assertSame(row[index].thumbnail, item.thumbnail)
+            assertEquals(0.75f, item.progress)
+        }
+        val cleared = offline.load(programs(null), updated.items, large = false)
+        assertTrue(cleared.items.all { it.progress == null })
+    }
+
+    @Test
     fun `same show from two apps shares the download but keeps its own app after a reorder`() = runBlocking {
         val programs = listOf("a" to show(), "b" to show())
         val first = loader.load(programs, emptyList(), large = false).items
@@ -57,7 +103,7 @@ class ProgramTileLoaderTest {
     }
 
     @Test
-    fun `changed artwork or progress redraws only the affected tile`() = runBlocking {
+    fun `changed artwork redraws one tile and progress reuses both pictures`() = runBlocking {
         val other = "b" to show(art = listOf(thumbnail))
         suspend fun row(program: Program, old: List<UpNextItem>) =
             loader.load(listOf("a" to program, other), old, large = true).items
@@ -68,7 +114,11 @@ class ProgramTileLoaderTest {
         assertNotSame(first[0], updated[0])
         assertNotSame(updated[0], watched[0])
         assertSame(first[1], watched[1])
-        assertEquals(4, renders.get())
+        assertEquals(0.6f, watched[0].progress)
+        assertSame(updated[0].thumbnail, watched[0].thumbnail)
+        assertSame(updated[0].glow, watched[0].glow)
+        assertEquals(3, renders.get())
+        assertEquals(3, downloads.size)
     }
 
     @Test

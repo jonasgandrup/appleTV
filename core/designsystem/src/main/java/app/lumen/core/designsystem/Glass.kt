@@ -121,12 +121,8 @@ private class LiquidGlassNode(
     private var liveFrost: LiveFrost? = null
     private var origin = Offset.Zero
     private var window = IntSize.Zero
-    private var layer: GraphicsLayer? = null
-    /** What the layer was last drawn with, so it's drawn again only when one of these changes. */
-    private var drawnFor: List<Any?>? = null
-    /** The glass as it was over the last frost, kept while the new frost fades in over it. */
-    private var fadingLayer: GraphicsLayer? = null
-    private var fadingDrawnFor: List<Any?>? = null
+    private var layer: GlassLayer? = null
+    private var fadingLayer: GlassLayer? = null
     private var shape: GlassShape? = null
 
     fun update(corner: Dp, tint: Color, clear: Boolean) {
@@ -135,26 +131,20 @@ private class LiquidGlassNode(
         this.tint = tint
         this.clear = clear
         shape = null
-        drawnFor = null
-        fadingDrawnFor = null
         invalidateDraw()
     }
 
     override fun onAttach() {
-        val graphics = requireGraphicsContext()
-        layer = graphics.createGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
-        fadingLayer = graphics.createGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
+        layer = newLayer()
         readLocals()
     }
 
     override fun onDetach() {
         val graphics = requireGraphicsContext()
-        layer?.let(graphics::releaseGraphicsLayer)
-        fadingLayer?.let(graphics::releaseGraphicsLayer)
+        layer?.graphics?.let(graphics::releaseGraphicsLayer)
+        fadingLayer?.graphics?.let(graphics::releaseGraphicsLayer)
         layer = null
         fadingLayer = null
-        drawnFor = null
-        fadingDrawnFor = null
     }
 
     // The frost behind can change, as when a screen's capture arrives, so these are watched rather than read once.
@@ -178,61 +168,53 @@ private class LiquidGlassNode(
         invalidateDraw()
     }
 
+    private fun newLayer() = GlassLayer(requireGraphicsContext().createGraphicsLayer().apply {
+        compositingStrategy = CompositingStrategy.Offscreen
+    })
+
     override fun ContentDrawScope.draw() {
-        val layer = layer ?: return drawContent()
-        val shape = shape?.takeIf { it.size == size && it.density == density } ?: GlassShape(this, corner, tint, clear).also {
-            shape = it
-            drawnFor = null
-            fadingDrawnFor = null
-        }
+        var current = layer ?: return drawContent()
+        val shape = shape?.takeIf { it.size == size && it.density == density }
+            ?: GlassShape(this, corner, tint, clear).also { shape = it }
         val frost = liveFrost
         val live = frost?.image
         val backdrop = (live ?: fixedBackdrop)?.takeIf { window != IntSize.Zero }
         val fade = if (live != null && backdrop != null) frost.fade else 1f
         val previous = frost?.previous?.takeIf { fade < 1f && backdrop != null }
-        val fading = fadingLayer
-        if (previous != null && fading != null && shape.margin == 0f) {
-            // A new frost fading in, as after every move along the dock. Rather than bending both frosts
-            // afresh on every frame of the fade, the glass is drawn once over each and the two pictures
-            // are faded. Glass over a frost is the frost plus the same overlays, so that's the same
-            // picture. Only for glass without a shadow, which would darken where the two overlap.
-            val newKey = listOf(backdrop, null, 1f, origin, window)
-            val oldKey = listOf(previous, null, 1f, origin, window)
-            // The glass already drawn over the old frost is the one to fade from.
-            if (fadingDrawnFor != oldKey && drawnFor == oldKey) {
-                fadingLayer = layer
-                this@LiquidGlassNode.layer = fading
-                fadingDrawnFor = drawnFor
-                drawnFor = null
+        if (previous != null && shape.margin == 0f) {
+            // Only the clear dock needs a second layer. Keep each recording with its own inputs
+            // when swapping layers, even if a key press interrupts a fade.
+            var outgoing = fadingLayer ?: newLayer().also { fadingLayer = it }
+            if (current.matches(shape, previous, origin, window)) {
+                val swap = current
+                current = outgoing
+                outgoing = swap
+                layer = current
+                fadingLayer = outgoing
             }
-            val current = this@LiquidGlassNode.layer ?: return drawContent()
-            val outgoing = fadingLayer ?: return drawContent()
-            if (fadingDrawnFor != oldKey) {
-                fadingDrawnFor = oldKey
-                recordGlass(outgoing, shape, previous, null, 1f)
-            }
-            if (drawnFor != newKey) {
-                drawnFor = newKey
-                recordGlass(current, shape, backdrop, null, 1f)
-            }
-            outgoing.alpha = 1f
-            drawLayer(outgoing)
-            current.alpha = fade
-            drawLayer(current)
-            drawContent()
-            return
+            recordGlass(outgoing, shape, previous)
+            recordGlass(current, shape, backdrop)
+            outgoing.graphics.alpha = 1f
+            drawLayer(outgoing.graphics)
+            current.graphics.alpha = fade
+        } else {
+            // Crossfading two shadows would darken their overlap.
+            recordGlass(current, shape, backdrop, previous, fade)
+            current.graphics.alpha = 1f
         }
-        val key = listOf(backdrop, previous, fade, origin, window)
-        if (key != drawnFor) {
-            drawnFor = key
-            recordGlass(layer, shape, backdrop, previous, fade)
-        }
-        layer.alpha = 1f
-        drawLayer(layer)
+        drawLayer(current.graphics)
         drawContent()
     }
 
-    private fun ContentDrawScope.recordGlass(layer: GraphicsLayer, shape: GlassShape, backdrop: ImageBitmap?, previous: ImageBitmap?, fade: Float) {
+    private fun ContentDrawScope.recordGlass(
+        cached: GlassLayer,
+        shape: GlassShape,
+        backdrop: ImageBitmap?,
+        previous: ImageBitmap? = null,
+        fade: Float = 1f,
+    ) {
+        if (cached.matches(shape, backdrop, origin, window, previous, fade)) return
+        val layer = cached.graphics
         val margin = shape.margin
         layer.topLeft = IntOffset(-margin.roundToInt(), -margin.roundToInt())
         // Its own Density: handed this scope, the recording would ask it for its density, which asks the recording.
@@ -242,6 +224,12 @@ private class LiquidGlassNode(
                 withSize(shape.size) { drawGlass(shape, backdrop, previous, fade) }
             }
         }
+        cached.shape = shape
+        cached.backdrop = backdrop
+        cached.previous = previous
+        cached.fade = fade
+        cached.origin = origin
+        cached.window = window
     }
 
     /** [image] sliced for this glass, where there are no shaders to bend it. */
@@ -277,8 +265,24 @@ private class LiquidGlassNode(
         if (backdrop == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             drawRoundRect(GlassLens.edgeLight(size, shape.radius, shape.bend), cornerRadius = corners)
         }
-        drawGlassRim(corner, strength = if (clear) CLEAR_RIM_STRENGTH else GLASS_RIM_STRENGTH)
+        drawGlassRim(corner, if (clear) CLEAR_RIM_STRENGTH else GLASS_RIM_STRENGTH, shape.rim)
     }
+}
+
+/** Compare the inputs in place. Scrolling and fading must not allocate a key on every draw. */
+private class GlassLayer(val graphics: GraphicsLayer) {
+    var shape: GlassShape? = null
+    var backdrop: ImageBitmap? = null
+    var previous: ImageBitmap? = null
+    var origin = Offset.Zero
+    var window = IntSize.Zero
+    var fade = 1f
+
+    fun matches(
+        shape: GlassShape, backdrop: ImageBitmap?, origin: Offset, window: IntSize,
+        previous: ImageBitmap? = null, fade: Float = 1f,
+    ) = this.shape === shape && this.backdrop === backdrop && this.previous === previous &&
+        this.origin == origin && this.window == window && this.fade == fade
 }
 
 /** What a sheet of glass of one size looks like, worked out once rather than on every draw. */
@@ -287,6 +291,7 @@ private class GlassShape(scope: DrawScope, corner: Dp, tint: Color, clear: Boole
     val density = scope.density
     val radius = min(with(scope) { corner.toPx() }, size.minDimension / 2)
     val corners = CornerRadius(radius)
+    val rim = glassRimBrush(size)
     val highlight = Brush.radialGradient(
         listOf(Color.White.copy(alpha = HIGHLIGHT_ALPHA), Color.Transparent),
         center = Offset(size.width * 0.15f, 0f),
@@ -328,18 +333,23 @@ private const val HIGHLIGHT_ALPHA = 0.14f
  * The lit edge that makes a shape read as glass: brightest where the light lands at the top left,
  * catching again at the bottom right. Drawn just inside the bounds so a clip can't cut it.
  */
-fun DrawScope.drawGlassRim(corner: Dp, strength: Float = 1f) {
+fun DrawScope.drawGlassRim(corner: Dp, strength: Float = 1f) = drawGlassRim(corner, strength, glassRimBrush(size))
+
+internal fun glassRimBrush(size: Size) = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.5f),
+    0.35f to Color.White.copy(alpha = 0.1f),
+    0.65f to Color.White.copy(alpha = 0.05f),
+    1f to Color.White.copy(alpha = 0.26f),
+    start = Offset.Zero,
+    end = Offset(size.width, size.height),
+)
+
+internal fun DrawScope.drawGlassRim(corner: Dp, strength: Float, brush: Brush) {
     val width = 1.dp.toPx()
     val radius = min(corner.toPx(), size.minDimension / 2)
     drawRoundRect(
-        Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.5f * strength),
-            0.35f to Color.White.copy(alpha = 0.1f * strength),
-            0.65f to Color.White.copy(alpha = 0.05f * strength),
-            1f to Color.White.copy(alpha = 0.26f * strength),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        ),
+        brush,
+        alpha = strength,
         topLeft = Offset(width / 2, width / 2),
         size = Size(size.width - width, size.height - width),
         cornerRadius = CornerRadius(radius - width / 2),

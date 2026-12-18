@@ -7,6 +7,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -16,8 +18,12 @@ internal class LoadedTiles(val items: List<UpNextItem>, val complete: Boolean)
 internal class ProgramTileLoader(
     private val download: (Uri) -> ByteArray?,
     private val render: (String, Program, ByteArray, Boolean) -> UpNextItem? = ::programTile,
+    maxActiveTiles: Int = 4,
 ) {
     // Shared by both rows, so loading ahead doesn't compete with the animation for all four cores.
+    // A dispatcher bounds threads, but a completed download can still queue up behind decoding.
+    // Keep a permit until the tile is finished so those compressed buffers cannot pile up.
+    private val activeTiles = Semaphore(maxActiveTiles)
     private val downloading = Dispatchers.IO.limitedParallelism(4)
     private val decoding = Dispatchers.Default.limitedParallelism(2)
 
@@ -37,20 +43,24 @@ internal class ProgramTileLoader(
         val known = previous.associateBy { it.id }
         // Keep provider order, even when pictures arrive out of order. Launch work only for missing art.
         val tiles = arrayOfNulls<UpNextItem>(programs.size)
-        coroutineScope {
-            val downloads = ConcurrentHashMap<Uri, Deferred<ByteArray?>>()
-            fun fetch(uri: Uri) = downloads.computeIfAbsent(uri) {
-                async(downloading) { download(uri) }
+        val missing = programs.indices.filter { index ->
+            val (app, program) = programs[index]
+            val old = known[programKey(app, program.title)]
+            if (old == null || !old.samePicture(program)) return@filter true
+            tiles[index] = if (old.sameMetadata(program)) old else program.tile(app, old.thumbnail, old.glow)
+            false
+        }
+        if (missing.isNotEmpty()) coroutineScope {
+            // Only hold downloads across tiles when multiple programs can use the same picture.
+            val uses = missing.flatMap { programs[it].second.art }.groupingBy { it }.eachCount()
+            val shared = ConcurrentHashMap<Uri, Deferred<ByteArray?>>()
+            fun fetch(uri: Uri): Deferred<ByteArray?> {
+                fun start() = async(downloading) { download(uri) }
+                return if (uses[uri] == 1) start() else shared.computeIfAbsent(uri) { start() }
             }
-
-            programs.forEachIndexed { index, (app, program) ->
-                val old = known[programKey(app, program.title)]
-                if (old != null && old.samePicture(program)) {
-                    // A new playback link or episode label doesn't change the pixels.
-                    tiles[index] = if (old.sameMetadata(program)) old else program.tile(app, old.thumbnail, old.glow)
-                } else {
-                    launch { tiles[index] = loadTile(app, program, large, ::fetch) }
-                }
+            for (index in missing) launch {
+                val (app, program) = programs[index]
+                activeTiles.withPermit { tiles[index] = loadTile(app, program, large, ::fetch) }
             }
         }
         // A failed download can keep its own old tile until the next read. Never bring back
@@ -67,10 +77,11 @@ internal class ProgramTileLoader(
         return LoadedTiles(tiles.filterNotNull(), complete)
     }
 
-    private fun UpNextItem.samePicture(program: Program) = art == program.art && progress == program.progress
+    private fun UpNextItem.samePicture(program: Program) = art == program.art
 
     private fun UpNextItem.sameMetadata(program: Program) =
-        detail == program.detail && badge == program.badge && intentUri == program.intentUri && place == program.place
+        progress == program.progress && detail == program.detail && badge == program.badge &&
+            intentUri == program.intentUri && place == program.place
 
     private suspend fun loadTile(
         app: String,

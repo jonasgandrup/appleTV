@@ -1,6 +1,7 @@
 package app.lumen.core.designsystem
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -28,14 +29,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -74,25 +78,23 @@ fun AppTile(
     focusScale: Float = FOCUS_SCALE,
     /** A word or two on the art, like "New Episode", in the corner where a program's progress bar starts. */
     badge: String? = null,
+    progress: Float? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     // -1..1 per axis; positive nudges right / down.
-    val nudgeX = remember { Animatable(0f) }
-    val nudgeY = remember { Animatable(0f) }
+    val nudge = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     val scope = rememberCoroutineScope()
-    val settle = spring<Float>(dampingRatio = 0.6f, stiffness = 260f)
+    val settle = remember { spring<Offset>(dampingRatio = 0.6f, stiffness = 260f) }
     // Focus moving on in the middle of a nudge takes over from it.
     LaunchedEffect(focused) {
-        if (focused) return@LaunchedEffect
-        launch { nudgeX.animateTo(0f, settle) }
-        launch { nudgeY.animateTo(0f, settle) }
+        if (!focused && (nudge.isRunning || nudge.value != Offset.Zero)) nudge.animateTo(Offset.Zero, settle)
     }
     // Wiggles for as long as the tile is lifted in Edit Home Screen, as on tvOS.
     val wiggle = remember { Animatable(0f) }
     LaunchedEffect(lifted) {
         if (!lifted) {
-            wiggle.animateTo(0f, tween(WIGGLE_MS))
+            if (wiggle.value != 0f) wiggle.animateTo(0f, tween(WIGGLE_MS))
             return@LaunchedEffect
         }
         while (true) {
@@ -134,11 +136,11 @@ fun AppTile(
                 }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val (dx, dy) = when (event.key) {
-                        Key.DirectionLeft -> -1f to 0f
-                        Key.DirectionRight -> 1f to 0f
-                        Key.DirectionUp -> 0f to -1f
-                        Key.DirectionDown -> 0f to 1f
+                    val direction = when (event.key) {
+                        Key.DirectionLeft -> Offset(-1f, 0f)
+                        Key.DirectionRight -> Offset(1f, 0f)
+                        Key.DirectionUp -> Offset(0f, -1f)
+                        Key.DirectionDown -> Offset(0f, 1f)
                         else -> return@onPreviewKeyEvent false
                     }
                     // Nudged toward the press only if focus is still here a frame later, with nowhere to go.
@@ -146,8 +148,8 @@ fun AppTile(
                         scope.launch {
                             withFrameNanos { }
                             if (!focused) return@launch
-                            launch { nudgeX.animateTo(dx * 0.6f, tween(90)); nudgeX.animateTo(0f, settle) }
-                            launch { nudgeY.animateTo(dy * 0.6f, tween(90)); nudgeY.animateTo(0f, settle) }
+                            nudge.animateTo(direction * 0.6f, tween(90))
+                            nudge.animateTo(Offset.Zero, settle)
                         }
                     }
                     false
@@ -156,29 +158,30 @@ fun AppTile(
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                    translationX = nudgeX.value * NUDGE.toPx()
-                    translationY = nudgeY.value * NUDGE.toPx()
+                    translationX = nudge.value.x * NUDGE.toPx()
+                    translationY = nudge.value.y * NUDGE.toPx()
                     rotationZ = wiggle.value
                     shadowElevation = elevation.value.toPx()
                     this.shape = shape
                     clip = true
                 }
-                .drawWithContent {
-                    drawContent()
-                    // A soft light above the glass while focused, sliding as the tile is nudged.
-                    if (focusAlpha > 0f) {
-                        drawRect(
-                            Brush.radialGradient(
-                                listOf(Color.White.copy(alpha = 0.16f * focusAlpha), Color.Transparent),
-                                center = Offset(
-                                    size.width * (0.3f - nudgeX.value * 0.35f),
-                                    size.height * (-0.1f - nudgeY.value * 0.35f),
-                                ),
-                                radius = size.width * 0.75f,
-                            ),
-                        )
+                .drawWithCache {
+                    val rim = glassRimBrush(size)
+                    val light = Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(
+                            size.width * (0.3f - nudge.value.x * 0.35f),
+                            size.height * (-0.1f - nudge.value.y * 0.35f),
+                        ),
+                        radius = size.width * 0.75f,
+                    )
+                    // Focus changes only opacity. The gradients stay valid throughout the fade.
+                    onDrawWithContent {
+                        drawContent()
+                        if (progress != null) drawPlaybackProgress(progress)
+                        if (focusAlpha > 0f) drawRect(light, alpha = focusAlpha)
+                        drawGlassRim(LumenDimens.TileCorner, 0.2f + 0.7f * focusAlpha, rim)
                     }
-                    drawGlassRim(LumenDimens.TileCorner, strength = 0.2f + 0.7f * focusAlpha)
                 },
         ) {
             Image(
@@ -209,6 +212,23 @@ fun AppTile(
             )
         }
     }
+}
+
+/** Keep the same proportions on low-resolution thumbnails, with a fine shadow over bright scenes. */
+private fun DrawScope.drawPlaybackProgress(progress: Float) {
+    val inset = size.width * BADGE_INSET
+    val height = size.height * 0.024f
+    val width = size.width - 2 * inset
+    val start = Offset(inset, size.height - inset - height)
+    val corner = CornerRadius(height / 2)
+    val outline = 0.5.dp.toPx()
+    drawRoundRect(
+        Color(0x59000000), start - Offset(outline, outline),
+        Size(width + 2 * outline, height + 2 * outline), CornerRadius(height / 2 + outline),
+    )
+    drawRoundRect(Color(0x66FFFFFF), start, Size(width, height), corner)
+    // Keep a sliver of fill visible even in the opening seconds.
+    drawRoundRect(Color.White, start, Size(width * progress.coerceIn(0.04f, 1f), height), corner)
 }
 
 /** A short label on a tile's art, in a dark capsule that stays readable on bright and dark art alike. */

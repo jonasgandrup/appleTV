@@ -2,14 +2,11 @@ package app.lumen.core.apps
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
 import androidx.core.graphics.scale
 
 /**
- * The tile for [program] in [packageName]'s row, or in Continue Watching: its [art] decoded, with the
- * progress bar drawn in. [large] for a tile in an app's own row. Null for unusable artwork.
+ * The tile for [program] in [packageName]'s row, or in Continue Watching: its [art] decoded.
+ * [large] for a tile in an app's own row. Null for unusable artwork.
  */
 internal fun programTile(packageName: String, program: Program, art: ByteArray, large: Boolean = false): UpNextItem? {
     val thumbnail = if (large) {
@@ -17,7 +14,6 @@ internal fun programTile(packageName: String, program: Program, art: ByteArray, 
     } else {
         decodeArt(art, THUMB_WIDTH, THUMB_HEIGHT, upscale = true, minWidth = MIN_THUMB_WIDTH)
     } ?: return null
-    program.progress?.let { drawProgress(thumbnail, it) }
     return program.finishTile(packageName, thumbnail, large)
 }
 
@@ -49,26 +45,6 @@ private fun Bitmap.onGraphicsChip(): Bitmap {
     return moved
 }
 
-/** tvOS's thin progress bar along the bottom of the tile: a white fill on a translucent track. */
-private fun drawProgress(thumbnail: Bitmap, progress: Float) {
-    val canvas = Canvas(thumbnail)
-    val w = thumbnail.width.toFloat()
-    val h = thumbnail.height.toFloat()
-    val inset = w * PROGRESS_INSET
-    val bar = h * PROGRESS_HEIGHT
-    val bottom = h - inset
-    val track = RectF(inset, bottom - bar, w - inset, bottom)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    // A soft shade under the bar keeps it visible on bright art.
-    paint.color = 0x59000000
-    canvas.drawRoundRect(RectF(track.left - 1, track.top - 1, track.right + 1, track.bottom + 1), bar, bar, paint)
-    paint.color = 0x66FFFFFF
-    canvas.drawRoundRect(track, bar / 2, bar / 2, paint)
-    paint.color = 0xFFFFFFFF.toInt()
-    val fill = RectF(track.left, track.top, track.left + track.width() * progress.coerceAtLeast(PROGRESS_MIN), track.bottom)
-    canvas.drawRoundRect(fill, bar / 2, bar / 2, paint)
-}
-
 /** Continue Watching's tiles are 16:9, unlike the dock's; this is their focused size in pixels. */
 private const val THUMB_WIDTH = 448
 private const val THUMB_HEIGHT = 252
@@ -81,8 +57,3 @@ private const val MIN_THUMB_WIDTH = 200
 /** Plenty for a picture that's only ever blurred into the stage's colors. */
 private const val GLOW_WIDTH = 192
 private const val GLOW_HEIGHT = 108
-
-private const val PROGRESS_INSET = 0.05f
-private const val PROGRESS_HEIGHT = 0.024f
-/** A sliver of fill even at the very start, so the bar reads as progress rather than a line. */
-private const val PROGRESS_MIN = 0.04f

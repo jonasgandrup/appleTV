@@ -42,7 +42,7 @@ class TopShelfRepository(
         shelfCapacity(manager.isLowRamDevice, manager.memoryClass, memory.totalMem)
     } ?: 2
     private val cache = ShelfCache(shelfLimit)
-    private val tiles = ProgramTileLoader(::download)
+    private val tiles = ProgramTileLoader(::download, maxActiveTiles = if (shelfLimit == 2) 2 else 4)
 
     /** Programs the user removed. See [removeProgram]. */
     private val removed = RemovedPrograms(removals, scope)

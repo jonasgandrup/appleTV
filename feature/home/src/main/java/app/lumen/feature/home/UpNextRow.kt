@@ -141,6 +141,7 @@ private fun UpNextTile(
             showLabel = false,
             focusScale = focusScale,
             badge = item.badge,
+            progress = item.progress,
             tileModifier = tileModifier
                 .onFocusChanged {
                     focused = it.isFocused

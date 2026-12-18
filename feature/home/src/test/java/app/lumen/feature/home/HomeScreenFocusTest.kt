@@ -50,6 +50,24 @@ class HomeScreenFocusTest {
     }
 
     @Test
+    fun aProgressRefreshKeepsFocusOnTheSameProgram() {
+        val first = program("tv.alpha", "First")
+        home.programs.watching = listOf(first, program("tv.bravo", "Second", progress = 0.1f))
+        home.show()
+        home.assertContinueWatching("First", "Second")
+        step(KEYCODE_DPAD_DOWN, "First")
+        step(KEYCODE_DPAD_RIGHT, "Second")
+        val updated = program("tv.bravo", "Second", progress = 0.6f)
+        home.programs.watching = listOf(first, updated)
+        home.programs.watchNextChanges.value++
+        home.waitUntil({ "Updated progress was never shown" }) {
+            home.viewModel.continueWatching.value.lastOrNull() === updated
+        }
+        home.pause()
+        home.assertFocusOn("Second")
+    }
+
+    @Test
     fun `focus starts on the first app in the top row`() {
         home.show()
         home.assertFocusOn("Alpha")
