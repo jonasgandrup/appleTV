@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -100,10 +101,17 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, panelRequests:
                         .apply { targetContentZIndex = -1f }
                 }
             },
-            modifier = Modifier.fillMaxSize().onSizeChanged { screen = it }.drawBehind {
-                // Both screens can be translucent while Settings shrinks back into its tile.
-                if (transition.isRunning || transition.currentState != transition.targetState) drawRect(Color.Black)
-            },
+            modifier = Modifier.fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    // Observe the same dispatch as the focused tile without consuming it.
+                    if (record) container.profiler.onKey(event.nativeKeyEvent)
+                    false
+                }
+                .onSizeChanged { screen = it }
+                .drawBehind {
+                    // Both screens can be translucent while Settings shrinks back into its tile.
+                    if (transition.isRunning || transition.currentState != transition.targetState) drawRect(Color.Black)
+                },
         ) { target ->
             saved.SaveableStateProvider(target.name) {
                 when (target) {

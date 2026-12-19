@@ -3,7 +3,6 @@ package app.lumen.launcher
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
-import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import app.lumen.core.apps.TopShelfRepository
@@ -34,11 +33,6 @@ class MainActivity : ComponentActivity() {
         setContent { LumenApp(container, homePresses, panelRequests, window) }
         // For the apps' own artwork on the stage. Android stops asking after the user declines twice.
         if (!container.topShelf.hasPermission) requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        (application as LumenApplication).container.profiler.onKey(event)
-        return super.dispatchKeyEvent(event)
     }
 
     override fun onStart() {
