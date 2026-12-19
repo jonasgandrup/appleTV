@@ -127,22 +127,20 @@ private class LiquidGlassNode(
         }
         private var recordedShape: GlassShape? = null
         private var image: ImageBitmap? = null
-        private var previous: ImageBitmap? = null
-        private var fade = 0f
+        private var hasShadow = false
         private var recordedOrigin = Offset.Zero
         private var recordedWindow = IntSize.Zero
 
-        fun matches(shape: GlassShape, image: ImageBitmap?, previous: ImageBitmap? = null, fade: Float = 1f) =
-            recordedShape === shape && this.image === image && this.previous === previous && this.fade == fade &&
+        fun matches(shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) =
+            recordedShape === shape && this.image === image && hasShadow == shadow &&
                 recordedOrigin == origin && recordedWindow == window
 
-        fun record(scope: ContentDrawScope, shape: GlassShape, image: ImageBitmap?, previous: ImageBitmap? = null, fade: Float = 1f) {
-            if (matches(shape, image, previous, fade)) return
-            scope.recordGlass(graphics, shape, image, previous, fade)
+        fun record(scope: ContentDrawScope, shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) {
+            if (matches(shape, image, shadow)) return
+            scope.recordGlass(graphics, shape, image, shadow)
             recordedShape = shape
             this.image = image
-            this.previous = previous
-            this.fade = fade
+            hasShadow = shadow
             recordedOrigin = origin
             recordedWindow = window
         }
@@ -225,25 +223,29 @@ private class LiquidGlassNode(
             drawContent()
             return
         }
-        if (previous != null && shape.margin == 0f) {
-            // Only shadowless glass can crossfade without doubling the shadow.
-            // Allocate a second recording only when we actually need it.
-            var outgoing = fadingLayer ?: GlassLayer().also { fadingLayer = it }
-            var current = layer
-            if (layer.matches(shape, previous)) {
-                current = outgoing
-                outgoing = layer
+        if (previous != null) {
+            // Keep the shadow on the bottom layer only. The clock can then
+            // fade between cached endpoints without redrawing five shadow
+            // rings, two lenses and the rim on every frame. At rest the
+            // normal recording includes its own shadow again.
+            val other = fadingLayer ?: GlassLayer().also { fadingLayer = it }
+            // Keep each texture at a constant size. With equal sizes we
+            // can also keep the incoming layer for a reversed fade.
+            val keepFirst = !clear || layer.matches(shape, previous)
+            val outgoing = if (keepFirst) layer else other
+            val current = if (keepFirst) other else layer
+            if (clear && keepFirst) {
                 fadingLayer = outgoing
                 this@LiquidGlassNode.layer = current
             }
             outgoing.record(this, shape, previous)
-            current.record(this, shape, backdrop)
+            current.record(this, shape, backdrop, shadow = false)
             outgoing.graphics.alpha = 1f
             drawLayer(outgoing.graphics)
             current.graphics.alpha = fade
             drawLayer(current.graphics)
         } else {
-            layer.record(this, shape, backdrop, previous, fade)
+            layer.record(this, shape, backdrop)
             layer.graphics.alpha = 1f
             drawLayer(layer.graphics)
         }
@@ -278,14 +280,14 @@ private class LiquidGlassNode(
         drawRoundRect(brush, size = shape.size, cornerRadius = shape.corners, alpha = alpha)
     }
 
-    private fun ContentDrawScope.recordGlass(layer: GraphicsLayer, shape: GlassShape, backdrop: ImageBitmap?, previous: ImageBitmap?, fade: Float) {
-        val margin = shape.margin
+    private fun ContentDrawScope.recordGlass(layer: GraphicsLayer, shape: GlassShape, backdrop: ImageBitmap?, shadow: Boolean) {
+        val margin = if (shadow) shape.margin else 0f
         layer.topLeft = IntOffset(-margin.roundToInt(), -margin.roundToInt())
         // Its own Density: handed this scope, the recording would ask it for its density, which asks the recording.
         layer.record(shape.density, layoutDirection, IntSize((size.width + margin * 2).roundToInt(), (size.height + margin * 2).roundToInt())) {
             translate(margin, margin) {
                 // The glass's own size, not the layer's, for everything measured from its edges.
-                withSize(shape.size) { drawGlass(shape, backdrop, previous, fade) }
+                withSize(shape.size) { drawGlass(shape, backdrop, shadow) }
             }
         }
     }
@@ -302,12 +304,12 @@ private class LiquidGlassNode(
         return ShaderBrush(shader)
     }
 
-    private fun DrawScope.drawGlass(shape: GlassShape, backdrop: ImageBitmap?, previous: ImageBitmap?, fade: Float) {
+    private fun DrawScope.drawGlass(shape: GlassShape, backdrop: ImageBitmap?, shadow: Boolean) {
         val corners = shape.corners
-        if (!clear) drawGlassShadow(shape.radius)
+        if (shadow) drawGlassShadow(shape.radius)
         // The dock slides over a new slice of the stage every frame. Fold its tint,
         // bounce and highlight into the same pass as the lens, leaving the rim sharp.
-        if (clear && tint == LumenColors.GlassTintClear && backdrop != null && previous == null &&
+        if (clear && tint == LumenColors.GlassTintClear && backdrop != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         ) {
             drawDockFrost(shape, backdrop, 1f)
@@ -315,14 +317,12 @@ private class LiquidGlassNode(
             return
         }
         if (backdrop != null) {
-            // Solid underneath, so the glass doesn't turn see-through halfway.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                previous?.let { drawRoundRect(GlassLens.bent(it, window, origin, size, shape.radius, shape.bend), cornerRadius = corners) }
-                drawRoundRect(GlassLens.bent(backdrop, window, origin, size, shape.radius, shape.bend), cornerRadius = corners, alpha = fade)
+            val lens = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                GlassLens.bent(backdrop, window, origin, size, shape.radius, shape.bend)
             } else {
-                previous?.let { drawRoundRect(flatBrush(it), cornerRadius = corners) }
-                drawRoundRect(flatBrush(backdrop), cornerRadius = corners, alpha = fade)
+                flatBrush(backdrop)
             }
+            drawRoundRect(lens, cornerRadius = corners)
             // The window's scrims don't reach the frost, so it would glow without this.
             drawRoundRect(Color.Black.copy(alpha = if (clear) CLEAR_GLASS_DIM else GLASS_DIM), cornerRadius = corners)
         }
