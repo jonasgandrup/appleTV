@@ -1,6 +1,7 @@
 """Exercise a release build on a disposable Android TV emulator."""
 import csv
 import os
+import re
 from pathlib import Path
 import statistics
 import subprocess
@@ -20,6 +21,12 @@ def shell(command):
 
 def frame_times(dump):
     """HWUI frame completion times in ms. Exclude flagged and unfinished frames."""
+    # Some emulator drivers report stale fences or timestamps beyond uptime.
+    # Limit samples to this reset window without discarding real long frames.
+    reset = re.search(r"Stats since: (\d+)ns", dump)
+    uptime = re.search(r"Uptime: (\d+)", dump)
+    lower = int(reset[1]) if reset else 0
+    upper = (int(uptime[1]) + 1) * 1_000_000 if uptime else 2**63 - 1
     header = None
     for row in csv.reader(dump.splitlines()):
         if row and row[0] == "Flags":
@@ -28,7 +35,7 @@ def frame_times(dump):
             fields = dict(zip(header, row))
             start = int(fields["IntendedVsync"])
             end = int(fields["FrameCompleted"])
-            if 0 < start < end < 2**63 - 1:
+            if lower < start < end < upper:
                 yield (end - start) / 1e6
 
 
@@ -81,8 +88,10 @@ def benchmark(label, apk):
         print(shell(f"am start -W -n {APP}/.MainActivity"))
         time.sleep(6)
         check_focus()
+        # Warm the shelf images and scroll paths before comparing releases.
+        shell("for key in 22 22 21 21 20 19; do input keyevent $key; sleep 0.8; done; sleep 5")
+        check_focus()
         (out / "home.png").write_bytes(adb("exec-out", "screencap", "-p"))
-        shell("input keyevent 22; sleep 1; input keyevent 21; sleep 1")
         for run in range(1, 4):
             exercise(out, f"dock-{run}", "22 22 21 21")
             exercise(out, f"down-{run}", "20")
@@ -90,6 +99,7 @@ def benchmark(label, apk):
                 (out / "below.png").write_bytes(adb("exec-out", "screencap", "-p"))
             exercise(out, f"up-{run}", "19")
             exercise(out, f"mixed-{run}", "22 22 21 21 20 19")
+        exercise(out, "left-edge", "21 21 21")
         trace_navigation(out)
         (out / "memory.txt").write_text(shell(f"dumpsys meminfo {APP}"))
     finally:

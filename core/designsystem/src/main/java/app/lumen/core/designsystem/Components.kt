@@ -3,7 +3,10 @@ package app.lumen.core.designsystem
 import android.text.format.DateFormat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -93,6 +96,9 @@ fun LumenText(
  * way on every frame.
  */
 private val NUDGE = 5.dp
+private val NudgeReturn = spring<Offset>(
+    dampingRatio = 0.6f, stiffness = 260f, visibilityThreshold = Offset(0.01f, 0.01f),
+)
 
 /** Scale of a focused tile. It stays at that size while focus rests on it, as on tvOS. */
 private const val FOCUS_SCALE = 1.12f
@@ -158,27 +164,23 @@ fun AppTile(
 ) {
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
-    // -1..1 per axis; positive nudges right / down.
-    val nudgeX = remember { Animatable(0f) }
-    val nudgeY = remember { Animatable(0f) }
+    // Most tiles never hit a navigation boundary or enter edit mode. Create
+    // these animations on demand, and read their values only in draw/layer code.
+    var nudge by remember { mutableStateOf<Animatable<Offset, AnimationVector2D>?>(null) }
+    var wiggle by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
     val scope = rememberCoroutineScope()
-    val settle = spring<Float>(dampingRatio = 0.6f, stiffness = 260f)
-    // Focus moving on in the middle of a nudge takes over from it.
-    LaunchedEffect(focused) {
-        if (focused) return@LaunchedEffect
-        if (nudgeX.isRunning || nudgeX.value != 0f) launch { nudgeX.animateTo(0f, settle) }
-        if (nudgeY.isRunning || nudgeY.value != 0f) launch { nudgeY.animateTo(0f, settle) }
-    }
-    // Wiggles for as long as the tile is lifted in Edit Home Screen, as on tvOS.
-    val wiggle = remember { Animatable(0f) }
-    LaunchedEffect(lifted) {
-        if (!lifted) {
-            if (wiggle.value != 0f) wiggle.animateTo(0f, tween(WIGGLE_MS))
-            return@LaunchedEffect
-        }
-        while (true) {
-            wiggle.animateTo(WIGGLE_DEGREES, tween(WIGGLE_MS))
-            wiggle.animateTo(-WIGGLE_DEGREES, tween(WIGGLE_MS))
+    if (lifted || wiggle != null) {
+        LaunchedEffect(lifted) {
+            val rotation = wiggle ?: Animatable(0f).also { wiggle = it }
+            if (!lifted) {
+                rotation.animateTo(0f, tween(WIGGLE_MS))
+                wiggle = null
+                return@LaunchedEffect
+            }
+            while (true) {
+                rotation.animateTo(WIGGLE_DEGREES, tween(WIGGLE_MS))
+                rotation.animateTo(-WIGGLE_DEGREES, tween(WIGGLE_MS))
+            }
         }
     }
     val scale by animateFloatAsState(
@@ -200,25 +202,33 @@ fun AppTile(
                 .size(width, height)
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) onFocused()
+                    if (it.isFocused) {
+                        onFocused()
+                    } else {
+                        val motion = nudge
+                        if (motion != null && (motion.isRunning || motion.value != Offset.Zero)) {
+                            scope.launch { motion.animateTo(Offset.Zero, NudgeReturn) }
+                        }
+                    }
                 }
                 .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val (dx, dy) = when (event.key) {
-                        Key.DirectionLeft -> -1f to 0f
-                        Key.DirectionRight -> 1f to 0f
-                        Key.DirectionUp -> 0f to -1f
-                        Key.DirectionDown -> 0f to 1f
+                    if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount != 0) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val delta = when (event.key) {
+                        Key.DirectionLeft -> Offset(-0.6f, 0f)
+                        Key.DirectionRight -> Offset(0.6f, 0f)
+                        Key.DirectionUp -> Offset(0f, -0.6f)
+                        Key.DirectionDown -> Offset(0f, 0.6f)
                         else -> return@onPreviewKeyEvent false
                     }
-                    // Nudged toward the press only if focus is still here a frame later, with nowhere to go.
-                    if (event.nativeKeyEvent.repeatCount == 0) {
-                        scope.launch {
-                            withFrameNanos { }
-                            if (!focused) return@launch
-                            launch { nudgeX.animateTo(dx * 0.6f, tween(90)); nudgeX.animateTo(0f, settle) }
-                            launch { nudgeY.animateTo(dy * 0.6f, tween(90)); nudgeY.animateTo(0f, settle) }
-                        }
+                    // Nudge only if focus stayed here because it had nowhere to go.
+                    scope.launch {
+                        withFrameNanos { }
+                        if (!focused) return@launch
+                        val motion = nudge ?: Animatable(Offset.Zero, Offset.VectorConverter).also { nudge = it }
+                        motion.animateTo(delta, tween(90))
+                        motion.animateTo(Offset.Zero, NudgeReturn)
                     }
                     false
                 }
@@ -226,9 +236,10 @@ fun AppTile(
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                    translationX = nudgeX.value * NUDGE.toPx()
-                    translationY = nudgeY.value * NUDGE.toPx()
-                    rotationZ = wiggle.value
+                    val shift = nudge?.value ?: Offset.Zero
+                    translationX = shift.x * NUDGE.toPx()
+                    translationY = shift.y * NUDGE.toPx()
+                    rotationZ = wiggle?.value ?: 0f
                     shadowElevation = when {
                         translucent -> 0f
                         lifted -> 36.dp.toPx()
@@ -245,12 +256,13 @@ fun AppTile(
                 .drawWithCache {
                     // Moving focus only changes intensity. Rebuild the gradients
                     // when the tile changes size or a nudge moves its highlight.
+                    val shift = nudge?.value ?: Offset.Zero
                     val rim = glassRimBrush(size)
                     val light = Brush.radialGradient(
                         listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
                         center = Offset(
-                            size.width * (0.3f - nudgeX.value * 0.35f),
-                            size.height * (-0.1f - nudgeY.value * 0.35f),
+                            size.width * (0.3f - shift.x * 0.35f),
+                            size.height * (-0.1f - shift.y * 0.35f),
                         ),
                         radius = size.width * 0.75f,
                     )

@@ -18,5 +18,15 @@ Flags,IntendedVsync,FrameCompleted,
 """
         self.assertEqual(list(frame_times(dump)), [16.0, 33.5])
 
+    def test_rejects_stale_frames_and_invalid_fence_timestamps(self):
+        dump = """Uptime: 56871 Realtime: 56871
+Stats since: 52728657423ns
+Flags,IntendedVsync,FrameCompleted,
+0,50000000000,53100000000,
+0,53000000000,54500000000,
+0,55565300766,3177640946326302673,
+"""
+        self.assertEqual(list(frame_times(dump)), [1500.0])
+
     def test_no_render_data(self):
         self.assertEqual(list(frame_times("No process found")), [])

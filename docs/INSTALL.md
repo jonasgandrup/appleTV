@@ -157,7 +157,7 @@ Dependencies only point inward: features depend on `core/*`; `core` modules don'
 The **Android TV performance** GitHub Actions workflow runs the JVM and Python tests,
 builds the R8 release APK and opens it on a fresh Android TV 14 emulator at 1080p.
 On pull requests it tests the base version first on the same emulator. Each build
-gets three passes with animations at normal speed. It sends remote keys to move along the dock, down, back up and through a mixed sequence.
+gets a warm-up, three passes at normal animation speed and a left-edge focus test. It sends remote keys to move along the dock, down, back up and through a mixed sequence.
 It checks that Atrium keeps window focus and records animation frames. The installed
 apps and programs come from the emulator. A clean image can go straight from the dock
 to the grid without Continue Watching.
