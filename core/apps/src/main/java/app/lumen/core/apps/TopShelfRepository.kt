@@ -10,15 +10,11 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.media.tv.TvContract.PreviewPrograms
 import android.media.tv.TvContract.WatchNextPrograms
-import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,6 +84,7 @@ class TopShelfRepository(context: Context) {
     private val reads = ConcurrentHashMap<String, Mutex>()
     // Few at a time, so a row being read doesn't compete with the animation on screen for this device's four cores.
     private val downloading = Dispatchers.IO.limitedParallelism(MAX_DOWNLOADS)
+    private val pipeline = ArtworkPipeline(MAX_DOWNLOADS, downloading)
     private val decoding = Dispatchers.Default.limitedParallelism(MAX_DECODES)
     /** Replaced whole, by [continueWatching], which runs one at a time, and by [removeProgram]. */
     @Volatile
@@ -222,25 +219,22 @@ class TopShelfRepository(context: Context) {
     suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
         return withContext(Dispatchers.IO) {
             if (!hasPermission) return@withContext emptyList()
-            val programs = packageNames.flatMap { packageName ->
-                val watchNext = runCatching { reader.watchNext(packageName, MAX_UP_NEXT, removedPrograms) }.getOrDefault(emptyList())
-                if (watchNext.isNotEmpty()) Log.d(TAG, "$packageName Watch Next types: ${watchNext.map { it.watchNextType }}")
-                watchNext.filter { it.isContinuing }.map { packageName to it }
-            }.sortedByDescending { (_, program) -> program.rank }.take(MAX_CONTINUING)
+            val programs = reader.continuing(packageNames, MAX_UP_NEXT, removedPrograms).take(MAX_CONTINUING)
             // Match on provider and artwork too. A new picture can arrive without a title
             // or progress change, and two apps can publish the same program.
             val signature = programs.map { (packageName, program) -> packageName to program.key }
             if (signature == continuingSignature) return@withContext continuing
             coroutineScope {
                 val known = continuing.associateBy { it.packageName to it.key }
-                val items = programs.map { (packageName, program) ->
-                    async {
-                        known[packageName to program.key] ?: run {
-                            val bytes = withContext(downloading) { artwork.read(program.art.first()) } ?: return@async null
-                            withContext(decoding) { upNextItem(packageName, program, bytes) }
-                        }
+                val requests = programs.map { (pkg, program) ->
+                    if ((pkg to program.key) in known) emptyList() else program.art.take(1)
+                }
+                val items = pipeline.load(requests, artwork::read) { index, images ->
+                    val (pkg, program) = programs[index]
+                    known[pkg to program.key] ?: images.firstOrNull()?.let { bytes ->
+                        withContext(decoding) { upNextItem(pkg, program, bytes) }
                     }
-                }.awaitAll().filterNotNull()
+                }.filterNotNull()
                 // A download that failed gets another try next time, with the fuller row staying up until then.
                 if (items.size < continuing.size && items.size < programs.size) return@coroutineScope continuing
                 if (items.size == programs.size) continuingSignature = signature
@@ -273,11 +267,6 @@ class TopShelfRepository(context: Context) {
         val watchNext = reader.watchNext(packageName, MAX_UP_NEXT, removedPrograms)
         val preview = reader.previews(packageName, MAX_ROW)
         Log.d(TAG, "$packageName publishes ${watchNext.size} Watch Next and ${preview.size} preview programs")
-        // A program's poster and thumbnail can be the same image, so each is fetched once.
-        val downloads = HashMap<Uri, Deferred<ByteArray?>>()
-        fun download(uri: Uri) = downloads.getOrPut(uri) {
-            async(downloading) { artwork.read(uri) }
-        }
         // What the user is in the middle of first, as tvOS's Up Next does, then what the app suggests.
         val programs = (watchNext + preview).distinctBy { it.title }.take(MAX_ROW)
         val source = programs.joinToString("\n") { it.key }
@@ -286,18 +275,20 @@ class TopShelfRepository(context: Context) {
         if (previous?.complete == true && previous.source == source) return@coroutineScope Loaded(previous.art, true, source)
         val known = previous?.art?.recommendations.orEmpty().associateBy { it.key }
         // Only what's new is fetched: usually just the program the user was watching.
-        val art = programs.map { program -> if (program.key in known) emptyList() else program.art.map(::download) }
-        val recommendations = programs.indices.map { i ->
-            async {
-                known[programs[i].key] ?: run {
-                    // The sharper of its poster and thumbnail, as the tile is large.
-                    val bytes = art[i].awaitAll().filterNotNull().maxByOrNull { landscapeWidth(it) ?: 0 }
-                    bytes?.let { withContext(decoding) { upNextItem(packageName, programs[i], it, large = true) } }
-                }
+        val requests = programs.map { if (it.key in known) emptyList() else it.art }
+        val results = pipeline.load(requests, artwork::read) { index, images ->
+            val program = programs[index]
+            val cached = known[program.key]
+            if (cached != null) return@load cached to true
+            val tile = if (images.isEmpty()) null else withContext(decoding) {
+                // A single candidate needs no extra header decode to compare widths.
+                val bytes = images.singleOrNull() ?: images.maxBy { landscapeWidth(it) ?: 0 }
+                upNextItem(packageName, program, bytes, large = true)
             }
-        }.awaitAll().filterNotNull()
-        // A program's other picture can stand in for one that won't load, so that alone isn't worth another try.
-        val complete = programs.indices.all { i -> programs[i].key in known || art[i].any { it.await() != null } }
+            tile to images.isNotEmpty()
+        }
+        val recommendations = results.mapNotNull { it.first }
+        val complete = results.all { it.second }
         val signature = recommendations.joinToString("\n") { it.key }
         val heading = if (watchNext.any { program -> recommendations.any { it.title == program.title } }) "Up Next" else "Recommended"
         Loaded(recommendations.takeIf { it.isNotEmpty() }?.let { ShelfArt(packageName, it, heading, signature) }, complete, source)

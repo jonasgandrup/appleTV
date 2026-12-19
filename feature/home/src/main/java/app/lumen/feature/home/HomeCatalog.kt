@@ -40,6 +40,8 @@ data class HomeUiState(
     val grid: List<HomeItem> = emptyList(),
     val settings: LauncherSettings = LauncherSettings(),
 ) {
+    internal val appByPackage = allApps.associateBy { it.packageName }
+
     fun folderOf(app: AppInfo): HomeItem.Folder? =
         grid.filterIsInstance<HomeItem.Folder>().firstOrNull { folder -> folder.apps.any { it.packageName == app.packageName } }
 }

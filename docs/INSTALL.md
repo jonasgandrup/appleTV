@@ -161,13 +161,16 @@ gets a warm-up, three passes at normal animation speed and a left-edge focus tes
 It installs 26 temporary TV apps to populate the grid, moves across the dock,
 scrolls through four rows, then uses Back to return. It launches two neighboring
 test activities with Select and verifies that Atrium regains focus after each
-return. The activities contain no app code, so this measures launcher behavior
-and excludes streaming startup. The separate Perfetto recording includes
+return. The launch targets are empty framework activities, so this measures launcher
+behavior and excludes streaming startup. The separate Perfetto recording includes
 SurfaceFlinger FrameTimeline events for inspecting presentation timing.
 It checks that Atrium keeps window focus and records animation frames. TV listings stay off during
 timing so recommendations arriving mid-run cannot skew the comparison. The script
-then enables listings and captures a separate launch screenshot. Which programs
-appear depends on the emulator's TV provider. Continue Watching is unmeasured.
+then enables listings and captures a separate launch screenshot. A test-only
+activity publishes six Watch Next entries with bundled art. The test verifies
+the focused title, moves along Continue Watching and exercises transitions
+between it and the grid. These samples are reported separately from the
+listings-off scenarios.
 
 Open the workflow run's summary for the timing table. The `tv-performance` artifact
 retains screenshots, raw `gfxinfo` data, memory statistics, crash logs and unit test
@@ -181,7 +184,7 @@ runner load make an absolute 60 FPS pass/fail threshold unreliable here.
 To reproduce on a disposable Android TV emulator, start the emulator, make it the
 only connected device, and run from the project root with Python 3.9 or newer.
 Set `ANDROID_HOME` to an SDK with platform 35 and build-tools 34.0.0, and put
-`keytool` on PATH. Use a fresh emulator each time as the test packages have a
+`javac` and `keytool` on PATH. Use a fresh emulator each time as the test packages have a
 temporary signing key and remain on the device until it is discarded.
 
 ```sh

@@ -59,9 +59,15 @@ internal fun decodeArt(bytes: ByteArray, width: Int, height: Int, upscale: Boole
  * mistaken for one.
  */
 private fun letterboxBar(bitmap: Bitmap): Int {
-    fun isBlack(y: Int) = (1 until BAR_SAMPLES).all { i ->
-        val c = bitmap.getPixel(bitmap.width * i / BAR_SAMPLES, y)
-        maxOf(Color.red(c), Color.green(c), Color.blue(c)) < BAR_MAX_BRIGHTNESS
+    val width = bitmap.width
+    // Fast rejection for an ordinary, unboxed image. For black bars read each
+    // scanline once instead of crossing into native code for all 15 samples.
+    fun dark(c: Int) = maxOf(Color.red(c), Color.green(c), Color.blue(c)) < BAR_MAX_BRIGHTNESS
+    if (!dark(bitmap.getPixel(width / BAR_SAMPLES, 0))) return 0
+    val row = IntArray(width)
+    fun isBlack(y: Int): Boolean {
+        bitmap.getPixels(row, 0, width, 0, y, width, 1)
+        return (1 until BAR_SAMPLES).all { dark(row[width * it / BAR_SAMPLES]) }
     }
     val limit = (bitmap.height * BAR_MAX_SHARE).toInt()
     val top = (0 until limit).firstOrNull { !isBlack(it) } ?: return 0

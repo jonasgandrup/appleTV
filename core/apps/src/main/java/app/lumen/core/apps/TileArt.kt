@@ -112,6 +112,8 @@ internal object TileArt {
         val sw = EDGE_SAMPLE_WIDTH
         val sh = (sw / aspect).roundToInt().coerceAtLeast(2)
         val small = banner.toBitmap(sw, sh)
+        val pixels = IntArray(sw * sh)
+        small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
         var r = 0L
         var g = 0L
         var b = 0L
@@ -119,7 +121,7 @@ internal object TileArt {
         var total = 0
         fun sample(x: Int, y: Int) {
             total++
-            val c = small.getPixel(x, y)
+            val c = pixels[y * sw + x]
             if (Color.alpha(c) < 200) return
             r += Color.red(c)
             g += Color.green(c)

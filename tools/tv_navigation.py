@@ -59,6 +59,11 @@ def exercise(out, name, keys):
     if len(times) < 5:
         raise RuntimeError(f"{name}: insufficient animation frames ({len(times)})")
     p95 = statistics.quantiles(times, n=20, method="inclusive")[18]
+    if name == "continue-row":
+        with (out / "summary.md").open("a") as summary:
+            print("\nWith listings enabled and six seeded items.\n", file=summary)
+            print("| Scenario | Frames | Median | p95 | Worst | Over 16.67 ms |", file=summary)
+            print("|---|---:|---:|---:|---:|---:|", file=summary)
     slow = sum(t > 1000 / 60 for t in times)
     line = f"| {name} | {len(times)} | {statistics.median(times):.1f} | {p95:.1f} | {max(times):.1f} | {slow} |"
     print(line)
@@ -176,6 +181,16 @@ def benchmark(label, apk):
         time.sleep(8)
         check_focus()
         (out / "listings-enabled.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        # The seeded provider is independent of YouTube and network availability.
+        shell("input keyevent 20; sleep 1")
+        (out / "continue.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        shell("uiautomator dump /sdcard/atrium.xml")
+        tree = shell("cat /sdcard/atrium.xml")
+        (out / "continue.xml").write_text(tree)
+        if "Atrium sample 1" not in tree:
+            raise RuntimeError("The first seeded Watch Next tile did not appear")
+        exercise(out, "continue-row", "22 22 21 21")
+        exercise(out, "continue-grid", "20 19 20 19")
     finally:
         (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
         (out / "crashes.txt").write_text(shell("logcat -b crash -d"))
@@ -191,6 +206,8 @@ def main():
     if scale != "null" and float(scale) != 1:
         raise RuntimeError(f"Expected normal animation speed, got {scale}")
     install_tiles(adb)
+    print(shell(f"am start -W -n {PREFIX}00/.SeedActivity"))
+    print(shell("logcat -d -s AtriumFixture:I"))
     comparison = Path("comparison") / APK
     if comparison.exists():
         benchmark("base", comparison)

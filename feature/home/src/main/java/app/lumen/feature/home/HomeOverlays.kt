@@ -6,6 +6,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -32,11 +33,18 @@ import kotlinx.coroutines.flow.onStart
 /** What the device is doing right now, for the clock's status icons and Control Center. */
 internal class DeviceSnapshot(
     val device: DeviceStatus,
-    val network: NetworkStatus?,
-    val headphones: String?,
-    val nowPlaying: NowPlaying?,
-    val sleepEndsAt: Long?,
-)
+    network: State<NetworkStatus?>,
+    headphones: State<String?>,
+    nowPlaying: State<NowPlaying?>,
+    sleepEndsAt: State<Long?>,
+) {
+    // Defer observation to the clock or open Control Center. Playback and
+    // connection changes must not invalidate the home screen and its grid.
+    val network by network
+    val headphones by headphones
+    val nowPlaying by nowPlaying
+    val sleepEndsAt by sleepEndsAt
+}
 
 // Resubscribing to Android's media, network and audio services makes synchronous
 // binder calls. Let the cached home draw and accept input first on every resume.
@@ -48,11 +56,13 @@ private fun <T> Flow<T>.afterHomeFrame(frames: Int) = remember(this, frames) {
 @Composable
 internal fun rememberDeviceSnapshot(context: Context): DeviceSnapshot {
     val device = remember { DeviceStatus(context) }
-    val network by device.network.afterHomeFrame(1)
-    val headphones by device.headphones.afterHomeFrame(2)
-    val nowPlaying by device.nowPlaying.afterHomeFrame(3)
-    val sleepEndsAt by SleepTimer.endsAt.collectAsStateWithLifecycle()
-    return DeviceSnapshot(device, network, headphones, nowPlaying, sleepEndsAt)
+    val network = device.network.afterHomeFrame(1)
+    val headphones = device.headphones.afterHomeFrame(2)
+    val nowPlaying = device.nowPlaying.afterHomeFrame(3)
+    val sleepEndsAt = SleepTimer.endsAt.collectAsStateWithLifecycle()
+    return remember(device, network, headphones, nowPlaying, sleepEndsAt) {
+        DeviceSnapshot(device, network, headphones, nowPlaying, sleepEndsAt)
+    }
 }
 
 /** The clock in the top-right corner, with tvOS's small status icons before the time. Opens Control Center. */
@@ -102,7 +112,7 @@ internal fun HomeOverlays(
                 network = device.network,
                 headphones = device.headphones,
                 nowPlaying = device.nowPlaying,
-                nowPlayingApp = state.allApps.find { it.packageName == device.nowPlaying?.packageName }?.label,
+                nowPlayingApp = device.nowPlaying?.let { state.appByPackage[it.packageName]?.label },
                 sleepEndsAt = device.sleepEndsAt,
                 clickSounds = state.settings.navigationSounds,
                 device = device.device,
@@ -183,7 +193,7 @@ internal fun HomeOverlays(
     }
 
     ui.programOptionsFor?.let { options ->
-        val app = state.allApps.find { it.packageName == options.item.packageName }
+        val app = state.appByPackage[options.item.packageName]
         ProgramOptionsDialog(
             anchor = options.bounds,
             onRemove = if (options.removable) {

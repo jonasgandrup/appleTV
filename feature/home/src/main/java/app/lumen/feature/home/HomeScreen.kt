@@ -77,7 +77,7 @@ fun HomeScreen(
     // hidden or uninstalled since they were focused).
     val hero = remember {
         derivedStateOf {
-            ui.focusedApp.value?.let { f -> state.allApps.find { it.packageName == f.packageName } }
+            ui.focusedApp.value?.let { f -> state.appByPackage[f.packageName] }
                 ?: state.favorites.firstOrNull()
                 ?: state.allApps.firstOrNull()
         }
@@ -244,7 +244,7 @@ fun HomeScreen(
                             heading = "Continue Watching",
                             firstTile = ui.continueFirstTile,
                             onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
-                            appName = { pkg -> state.allApps.find { it.packageName == pkg }?.label },
+                            appName = { pkg -> state.appByPackage[pkg]?.label },
                             headingAlpha = { below.value },
                             modifier = Modifier
                                 .graphicsLayer { translationY = below.value * ContinueBrowseDrop.toPx() - (1f - below.value) * ContinuePeekLift.toPx() }

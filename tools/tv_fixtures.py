@@ -1,8 +1,10 @@
-"""Build small launchable TV test packages using only framework resources and Activity."""
+"""Build small launchable TV test packages and seed Watch Next on a disposable emulator."""
 from pathlib import Path
 import os
 import subprocess
 import tempfile
+import shutil
+from zipfile import ZipFile
 
 PREFIX = "test.atrium.tile"
 COUNT = 26  # fill five rows including the dock on a stock Android TV system image
@@ -21,6 +23,13 @@ def build_tiles(directory, count=COUNT):
     drawable.mkdir(parents=True)
     resources = directory / "resources.zip"
     manifest = directory / "AndroidManifest.xml"
+    raw = drawable.parent / "raw"
+    raw.mkdir()
+    source = Path(__file__).with_name("SeedActivity.java")
+    subprocess.run(["javac", "--release", "8", "-classpath", platform, "-d", directory, source], check=True)
+    subprocess.run([tools / "d8", "--min-api", "26", "--lib", platform, "--output", directory,
+                    directory / "test/atrium/tile00/SeedActivity.class"], check=True)
+    shutil.copyfile(source.parents[1] / "docs/images/home.jpg", raw / "poster.jpg")
     for index in range(count):
         package = f"{PREFIX}{index:02}"
         color = colors[index % len(colors)]
@@ -31,12 +40,15 @@ def build_tiles(directory, count=COUNT):
         </shape>""")
         subprocess.run([tools / "aapt2", "compile", "--dir", drawable.parent,
                         "-o", resources], check=True)
+        seed = '<activity android:name=".SeedActivity" android:exported="true"/>' if index == 0 else ""
         manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
             package="{package}" android:versionCode="1">
             <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
-            <application android:hasCode="false" android:label="Channel {index:02}"
+            <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA"/>
+            <application android:hasCode="{str(index == 0).lower()}" android:label="Channel {index:02}"
                 android:icon="@drawable/banner"
                 android:banner="@drawable/banner">
+                {seed}
                 <activity android:name="android.app.Activity" android:exported="true">
                     <intent-filter>
                         <action android:name="android.intent.action.MAIN"/>
@@ -48,6 +60,10 @@ def build_tiles(directory, count=COUNT):
         apk = directory / f"{package}.apk"
         subprocess.run([tools / "aapt2", "link", "-I", platform, "--manifest", manifest,
                         "-o", apk, resources], check=True)
+        if index == 0:
+            with ZipFile(apk, "a") as archive:
+                archive.write(directory / "classes.dex", "classes.dex")
+            (raw / "poster.jpg").unlink()
         subprocess.run([tools / "apksigner", "sign", "--ks", store,
                         "--ks-pass", "pass:android", apk], check=True)
         yield apk

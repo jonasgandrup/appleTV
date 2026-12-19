@@ -9,30 +9,41 @@ import android.net.Uri
 /** TV provider access only. All queries run on the repository's IO dispatcher. */
 internal class TvProgramReader(private val resolver: ContentResolver) {
     fun watchNext(packageName: String, limit: Int, removedPrograms: Map<String, String>): List<Program> =
-        programs(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, limit, removedPrograms)
+        rows(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, removedPrograms)
+            .orEmpty().map { it.second }.sortedByDescending { it.rank }.take(limit)
 
     fun previews(packageName: String, limit: Int): List<Program> =
-        programs(PREVIEW_URI, packageName, WEIGHT, limit, emptyMap())
+        rows(PREVIEW_URI, packageName, WEIGHT, emptyMap())
+            .orEmpty().map { it.second }.sortedByDescending { it.rank }.take(limit)
 
-    /** Up to [limit] programs with landscape art, best first: most recently watched, or highest weighted. */
-    private fun programs(
+    fun continuing(packages: List<String>, limit: Int, removed: Map<String, String>): List<Pair<String, Program>> =
+        continuingPrograms(packages, limit,
+            readAll = { rows(WATCH_NEXT_URI, null, LAST_ENGAGEMENT, removed, packages.toHashSet()) },
+            readPackage = { watchNext(it, limit, removed) },
+        )
+
+    /** A null package requests all visible providers in one cursor. */
+    private fun rows(
         base: Uri,
-        packageName: String,
+        packageName: String?,
         rankColumn: String,
-        limit: Int,
         removedPrograms: Map<String, String>,
-    ): List<Program> {
-        // The provider rejects selections from apps without full EPG access; it filters by this parameter instead.
-        val uri = base.buildUpon().appendQueryParameter("package", packageName).build()
+        allowed: Set<String>? = null,
+    ): List<Pair<String, Program>>? {
+        val uri = if (packageName == null) base else base.buildUpon().appendQueryParameter("package", packageName).build()
         val isWatchNext = base == WATCH_NEXT_URI
         val projection = arrayOf(
             TITLE, POSTER_URI, POSTER_ASPECT, THUMBNAIL_URI, THUMBNAIL_ASPECT, INTENT_URI, POSITION, DURATION,
             SEASON, EPISODE, rankColumn,
-        ) + if (isWatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()
-        val cursor = resolver.query(uri, projection, null, null, null) ?: return emptyList()
+        ) + (if (isWatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()) +
+            (if (packageName == null) arrayOf(PACKAGE) else emptyArray())
+        val cursor = resolver.query(uri, projection, null, null, null) ?: return null
         return cursor.use { c ->
+            val ownerColumn = if (packageName == null) c.getColumnIndexOrThrow(PACKAGE) else -1
             buildList {
                 while (c.moveToNext()) {
+                    val owner = packageName ?: c.getString(ownerColumn) ?: return null
+                    if (allowed != null && owner !in allowed) continue
                     val art = landscapeArt(c)
                     if (art.isEmpty()) continue
                     val position = c.longOrZero(POSITION)
@@ -54,10 +65,10 @@ internal class TvProgramReader(private val resolver: ContentResolver) {
                     val detail = (if (status != null) listOfNotNull(status, episode) else listOfNotNull(episode, time)).joinToString(" · ").ifEmpty { null }
                     val title = c.stringOrNull(TITLE)
                     val place = "$episode@$position"
-                    if (isWatchNext && removedPrograms[programKey(packageName, title)] == place) continue
-                    add(Program(title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI), progress, detail, badge, type, place))
+                    if (isWatchNext && removedPrograms[programKey(owner, title)] == place) continue
+                    add(owner to Program(title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI), progress, detail, badge, type, place))
                 }
-            }.sortedByDescending { it.rank }.take(limit)
+            }
         }
     }
 
@@ -93,6 +104,7 @@ internal class TvProgramReader(private val resolver: ContentResolver) {
         private const val SEASON = PreviewPrograms.COLUMN_SEASON_DISPLAY_NUMBER
         private const val EPISODE = PreviewPrograms.COLUMN_EPISODE_DISPLAY_NUMBER
         private const val LAST_ENGAGEMENT = WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
+        private const val PACKAGE = WatchNextPrograms.COLUMN_PACKAGE_NAME
         private const val WATCH_NEXT_TYPE = WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE
         private const val WEIGHT = PreviewPrograms.COLUMN_WEIGHT
         /** 16:9, 3:2 and 4:3. Square and portrait art would be cropped to a sliver. */

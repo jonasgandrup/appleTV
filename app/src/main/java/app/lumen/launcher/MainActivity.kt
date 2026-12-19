@@ -25,6 +25,10 @@ class MainActivity : ComponentActivity() {
         live = WeakReference(this)
         val container = (application as LumenApplication).container
         if (intent.getBooleanExtra(HomeOverride.EXTRA_CONTROL_CENTER, false)) controlCenterRequests.tryEmit(Unit)
+        // Keep the theme's black launch preview. Once Compose owns the
+        // full screen, its opaque loading, wallpaper and stage layers cover
+        // the window. Avoid another full-screen fill behind every frame.
+        window.setBackgroundDrawable(null)
         setContent { LumenApp(container, homePresses, controlCenterRequests) }
         // For the apps' own artwork on the stage. Android stops asking after the user declines twice.
         if (!container.topShelf.hasPermission) requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)

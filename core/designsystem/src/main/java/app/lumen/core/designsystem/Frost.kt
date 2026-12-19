@@ -79,6 +79,7 @@ fun Bitmap.backgroundFrosted(): Bitmap {
         postConcat(ColorMatrix().apply { setScale(brightness, brightness, brightness, 1f) })
     }
     Canvas(out).drawBitmap(soft, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
+    if (!hasAlpha()) out.setHasAlpha(false)
     return out
 }
 
