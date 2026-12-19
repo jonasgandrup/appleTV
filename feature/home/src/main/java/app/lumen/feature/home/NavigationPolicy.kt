@@ -16,8 +16,8 @@ internal class DirectionRepeat {
             // An entire row moves further than a tile. Leave time to see the landing
             // before advancing again, even at the fastest vertical repeat rate.
             val interval = when {
-                time - start < 320L -> if (vertical) 190L else 150L
-                time - start < 760L -> if (vertical) 140L else 90L
+                time - start < 320L -> if (vertical) 150L else 100L
+                time - start < 760L -> if (vertical) 120L else 80L
                 else -> if (vertical) 95L else 45L
             }
             if (time - last < interval) return false

@@ -80,15 +80,19 @@ internal fun AnimateBrowse(ui: HomeScreenState) {
 /** Keep the scroll viewport fixed. Avoid re-placing every tile as focus scrolls the column. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun Modifier.homeScroll(ui: HomeScreenState): Modifier {
+internal fun Modifier.homeScroll(ui: HomeScreenState, hasContinue: Boolean): Modifier {
     val scroll = ui.scroll
     val platform = LocalBringIntoViewSpec.current
     // TV's pivot is right for the grid but leaves the dock partly scrolled
     // when coming back up. Only one animator should own the return.
-    val policy = remember(ui, platform) {
+    val policy = remember(ui, platform, hasContinue) {
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-                if (ui.continueHasFocus) 0f else platform.calculateScrollDistance(offset, size, containerSize)
+                when {
+                    ui.continueHasFocus -> 0f
+                    hasContinue && scroll.value == 0f && fitsBelowContinue(offset, size, containerSize) -> 0f
+                    else -> platform.calculateScrollDistance(offset, size, containerSize)
+                }
         }
     }
     LaunchedEffect(ui) {
@@ -170,6 +174,12 @@ internal class HomeScroll(initial: Float = 0f) {
         if (value != 0f) state.animateScrollBy(-value, BrowseSpec)
     }
 }
+
+/** At the top the first grid row often fits below Continue Watching. Leave
+ * both in place on Down/Up, reserving half a tile for its label and shadow.
+ * Narrow viewports and deeper rows still use the platform pivot. */
+internal fun fitsBelowContinue(offset: Float, size: Float, viewport: Float): Boolean =
+    size > 0f && offset >= viewport / 2f && offset + size * 1.5f <= viewport
 
 /** Keep a spare row at either edge for shadows and fast direction reversals. */
 internal fun visibleGridRows(count: Int, stride: Int, bottom: Float, viewport: Int): IntRange {

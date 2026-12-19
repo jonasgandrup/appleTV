@@ -213,6 +213,7 @@ fun HomeScreen(
                 StageTitle(
                     focused = focused,
                     shelfArt = heroArt,
+                    previewNeighbors = viewModel.previewNeighbors,
                     onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
                     onRecommendationFocused = { ui.focusedRecommendation.value = it },
                     modifier = Modifier.fillMaxWidth().height(stageHeight)
@@ -225,7 +226,7 @@ fun HomeScreen(
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() }
-                        .homeScroll(ui)
+                        .homeScroll(ui, hasContinue = continueWatching.isNotEmpty() && !editor.active)
                         .padding(top = LumenDimens.SafeVertical, bottom = GridBottomPadding),
                 ) {
                     if (dock.isEmpty()) {
@@ -344,6 +345,7 @@ private fun StageBackdrop(
 private fun StageTitle(
     focused: State<AppInfo?>,
     shelfArt: State<ShelfArt?>,
+    previewNeighbors: Int,
     onProgramOptions: (UpNextItem, Rect) -> Unit,
     onRecommendationFocused: (UpNextItem) -> Unit,
     modifier: Modifier,
@@ -351,6 +353,7 @@ private fun StageTitle(
     Hero(
         focused = focused,
         shelfArt = shelfArt.value,
+        previewNeighbors = previewNeighbors,
         onProgramOptions = onProgramOptions,
         onRecommendationFocused = onRecommendationFocused,
         modifier = modifier,

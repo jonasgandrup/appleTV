@@ -1,5 +1,6 @@
 package app.lumen.core.apps
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -45,10 +46,13 @@ class TopShelfRepository(context: Context) {
 
     private val context = context.applicationContext
     private val reader = TvProgramReader(this.context.contentResolver)
-    private val artwork = ProgramArtwork(ArtworkSource(this.context))
-    // Enough for the visible shelf and its two neighbors at the largest tile
-    // size. Count even empty rows so package churn cannot grow this indefinitely.
-    private val cache = ShelfCache<Entry>(48L * 1024 * 1024) { entry ->
+    private val budget = this.context.getSystemService(ActivityManager::class.java).let {
+        ArtworkBudget.forDevice(it.isLowRamDevice, it.memoryClass)
+    }
+    val previewNeighbors: Int get() = budget.neighbors
+    private val artwork = ProgramArtwork(ArtworkSource(this.context), budget)
+    // Count even empty rows so package churn cannot grow this indefinitely.
+    private val cache = ShelfCache<Entry>(budget.bytes) { entry ->
         1024L + entry.art?.recommendations.orEmpty().distinctBy { it.thumbnail }.sumOf {
             it.thumbnail.byteCount.toLong() + it.glow.byteCount
         }

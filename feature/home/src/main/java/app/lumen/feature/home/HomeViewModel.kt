@@ -64,6 +64,7 @@ class HomeViewModel(
     /** Whether programs can be read at all; a read without this found nothing and should be done again. */
     suspend fun canReadPrograms(): Boolean = withContext(Dispatchers.IO) { topShelf.hasPermission }
 
+    internal val previewNeighbors get() = topShelf.previewNeighbors
     val continueWatching = topShelf.continueWatching
     suspend fun refreshContinueWatching(packageNames: List<String>) = topShelf.refreshContinueWatching(packageNames)
 

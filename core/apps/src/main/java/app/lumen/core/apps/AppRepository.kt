@@ -6,11 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.os.Build
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -35,6 +32,7 @@ class AppRepository(context: Context, scope: CoroutineScope) {
     private val changes = PackageChanges()
     // Only the sequential IO collector touches this cache.
     private val cache = linkedMapOf<String, AppInfo>()
+    private val accents by lazy { IconSampler() }
 
     /** `null` until the first scan completes. */
     val apps: StateFlow<List<AppInfo>?> = packageChanges()
@@ -108,7 +106,7 @@ class AppRepository(context: Context, scope: CoroutineScope) {
     private fun load(info: ResolveInfo, isTv: Boolean): AppInfo {
         val activity = info.activityInfo
         val iconDrawable = activity.loadIcon(pm)
-        val accent = accentColor(iconDrawable.toBitmap(ICON_PX, ICON_PX))
+        val accent = accents.sample(iconDrawable)
         val banner = if (isTv) activity.loadBanner(pm) else null
         return AppInfo(
             packageName = activity.packageName,
@@ -125,32 +123,5 @@ class AppRepository(context: Context, scope: CoroutineScope) {
         // Tile art is kept for every installed app, so it's only as large as a focused tile is drawn: 291 px wide.
         const val BANNER_WIDTH_PX = 320
         const val BANNER_HEIGHT_PX = 180
-        const val ICON_PX = 144
-        const val SAMPLE = 24
-        val DEFAULT_ACCENT = Color.rgb(44, 44, 52)
-
-        /** Saturation-weighted average of the icon, clamped dark enough for white text on top. */
-        fun accentColor(icon: Bitmap): Int {
-            val small = Bitmap.createScaledBitmap(icon, SAMPLE, SAMPLE, true)
-            val pixels = IntArray(SAMPLE * SAMPLE).also { small.getPixels(it, 0, SAMPLE, 0, 0, SAMPLE, SAMPLE) }
-            val hsv = FloatArray(3)
-            var r = 0.0
-            var g = 0.0
-            var b = 0.0
-            var total = 0.0
-            for (c in pixels) {
-                if (Color.alpha(c) < 200) continue
-                Color.colorToHSV(c, hsv)
-                val weight = hsv[1] * hsv[2] + 0.02
-                r += Color.red(c) * weight
-                g += Color.green(c) * weight
-                b += Color.blue(c) * weight
-                total += weight
-            }
-            if (total == 0.0) return DEFAULT_ACCENT
-            Color.colorToHSV(Color.rgb((r / total).toInt(), (g / total).toInt(), (b / total).toInt()), hsv)
-            hsv[2] = hsv[2].coerceIn(0.22f, 0.5f)
-            return Color.HSVToColor(hsv)
-        }
     }
 }

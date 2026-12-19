@@ -1,6 +1,7 @@
 package app.lumen.launcher
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.AppRepository
@@ -30,6 +31,16 @@ class LumenApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Keep the quick-return grace period for UI_HIDDEN. If Android
+        // needs memory now, drop cache ownership without recycling live art.
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) container.topShelf.releaseRows()
     }
 }
 

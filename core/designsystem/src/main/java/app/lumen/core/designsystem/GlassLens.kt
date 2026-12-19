@@ -31,17 +31,33 @@ internal object GlassLens {
             size > MAX_FROSTS
     }
 
-    // One bound texture and one set of uniforms on the shared shader. A
-    // vertical scroll normally changes only the lens origin. Other glass
-    // (including the clock) must update this same binding when it draws.
+    // A vertical scroll usually changes only the origin. Other glass,
+    // including the clock, shares these bindings.
     private var boundImage: ImageBitmap? = null
+    private var boundPrevious: ImageBitmap? = null
+    private var boundFade = Float.NaN
     private var boundWindow = IntSize.Zero
     private var boundSize = Size.Zero
     private var boundRadius = Float.NaN
     private var boundBend = Float.NaN
     private var boundDock: Boolean? = null
 
-    fun bent(image: ImageBitmap, window: IntSize, origin: Offset, size: Size, radius: Float, bend: Float, dock: Boolean = false): ShaderBrush {
+    fun bent(
+        image: ImageBitmap, window: IntSize, origin: Offset, size: Size,
+        radius: Float, bend: Float, dock: Boolean = false,
+        previous: ImageBitmap? = null, fade: Float = 1f,
+    ): ShaderBrush {
+        // Bind both inputs once per transition. Only the mix changes during
+        // a stationary fade. Clock and panel draws reset the mix to opaque.
+        val outgoing = previous ?: image
+        if (outgoing !== boundPrevious || window != boundWindow) {
+            bentFrost.setInputShader("outgoing", texture(outgoing, window))
+            boundPrevious = outgoing
+        }
+        if (fade != boundFade) {
+            bentFrost.setFloatUniform("progress", fade)
+            boundFade = fade
+        }
         if (image !== boundImage || window != boundWindow) {
             bentFrost.setInputShader("frost", texture(image, window))
             boundImage = image
@@ -111,13 +127,20 @@ internal const val HIGHLIGHT_ALPHA = 0.14f
 
 private const val BENT_FROST_SHADER = GLASS_EDGE_SHADER + """
 uniform shader frost;
+uniform shader outgoing;
+uniform float progress;
 uniform float2 origin;
 uniform float dockTint;
 
 half4 main(float2 coord) {
     float2 outward;
     float edge = edgeAt(coord, outward);
-    float3 color = frost.eval(coord + origin + outward * edge * edge * edge * bend * 1.45).rgb + lightAt(edge, outward);
+    float2 sampleAt = coord + origin + outward * edge * edge * edge * bend * 1.45;
+    float3 color = frost.eval(sampleAt).rgb;
+    if (progress < 1.0) {
+        color = mix(float3(outgoing.eval(sampleAt).rgb), color, progress);
+    }
+    color += lightAt(edge, outward);
     // Dithered, so a slow fade in a dark picture can't show as steps.
     color += (fract(52.9829189 * fract(dot(coord, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
     if (dockTint > 0.0) {

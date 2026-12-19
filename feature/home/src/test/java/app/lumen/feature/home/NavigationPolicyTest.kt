@@ -25,8 +25,8 @@ class NavigationPolicyTest {
                 repeat.accept(code, i + 1, ms.toLong(), vertical)
             }
         }
-        assertEquals(listOf(0, 200, 350, 500, 650, 800, 900, 1000), accepted(true))
-        assertEquals(listOf(0, 150, 300, 400, 500, 600, 700, 800, 850, 900, 950, 1000), accepted(false))
+        assertEquals(listOf(0, 150, 300, 450, 600, 750, 850, 950), accepted(true))
+        assertEquals(listOf(0, 100, 200, 300, 400, 500, 600, 700, 800, 850, 900, 950, 1000), accepted(false))
     }
 
     @Test fun prefetchPrioritizesTravelAndNeverWraps() {

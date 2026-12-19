@@ -22,10 +22,10 @@ class UpNextItem internal constructor(
 }
 
 /** Each caller supplies a single row, so cached bitmaps always have the requested size. */
-internal class ProgramArtwork(private val source: ArtworkSource) {
-    private val downloading = Dispatchers.IO.limitedParallelism(MAX_DOWNLOADS)
-    private val pipeline = ArtworkPipeline(MAX_DOWNLOADS, downloading)
-    private val decoding = Dispatchers.Default.limitedParallelism(2)
+internal class ProgramArtwork(private val source: ArtworkSource, budget: ArtworkBudget) {
+    private val downloading = Dispatchers.IO.limitedParallelism(budget.loadSlots)
+    private val pipeline = ArtworkPipeline(budget.loadSlots, downloading)
+    private val decoding = Dispatchers.Default.limitedParallelism(budget.decodeSlots)
 
     suspend fun load(
         programs: List<Pair<String, Program>>,
@@ -84,5 +84,3 @@ internal class ProgramArtwork(private val source: ArtworkSource) {
         return if (bounds.outWidth >= bounds.outHeight) bounds.outWidth else 0
     }
 }
-
-private const val MAX_DOWNLOADS = 4

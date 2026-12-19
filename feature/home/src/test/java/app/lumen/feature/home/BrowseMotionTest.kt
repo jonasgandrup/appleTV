@@ -6,6 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BrowseMotionTest {
+    @Test fun firstGridRowStaysPutOnlyWithRoomForItsLabel() {
+        assertTrue(fitsBelowContinue(694f, 156f, 1080f))
+        assertFalse(fitsBelowContinue(694f, 156f, 920f))
+        assertFalse(fitsBelowContinue(950f, 156f, 1080f))
+        assertFalse(fitsBelowContinue(60f, 156f, 1080f))
+    }
+
     @Test fun shorterMovesFinishEarlierInEitherDirection() {
         assertEquals(420, browseDuration(1f))
         assertEquals(210, browseDuration(-0.25f))

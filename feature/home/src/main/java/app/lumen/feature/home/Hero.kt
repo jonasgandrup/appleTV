@@ -71,12 +71,13 @@ import kotlinx.coroutines.withContext
 internal fun Hero(
     focused: State<AppInfo?>,
     shelfArt: ShelfArt?,
+    previewNeighbors: Int,
     onProgramOptions: (UpNextItem, Rect) -> Unit,
     onRecommendationFocused: (UpNextItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val wanted = shelfArt?.takeIf { it.recommendations.isNotEmpty() }
-    // Retain at most the visible preview and two recent ones. Keep their lazy
+    // Retain the visible preview and only as many neighbors as we prefetch. Keep their lazy
     // layouts measured, but only place the rows participating in the fade.
     var rows by remember { mutableStateOf(listOfNotNull(wanted)) }
     var shown by remember { mutableStateOf(wanted?.packageName) }
@@ -91,7 +92,7 @@ internal fun Hero(
         val next = wanted?.packageName
         rows = if (wanted == null) emptyList() else {
             val retained = rows.filterNot { it.packageName == next || it.packageName == visited }
-            (retained + wanted).takeLast(MAX_PREVIEWS)
+            (retained + wanted).takeLast(1 + previewNeighbors)
         }
         if (visited != next) visited = null
         shown = next
@@ -127,8 +128,6 @@ internal fun Hero(
         }
     }
 }
-
-private const val MAX_PREVIEWS = 3
 
 /** Large tiles grow less, so they stay clear of their neighbors. */
 private const val SHELF_ROW_FOCUS_SCALE = 1.05f

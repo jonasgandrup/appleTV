@@ -149,11 +149,16 @@ private fun UpNextTile(
     // A provider can replace the focused slot without a new focus event.
     // Keep the stage in sync with what Select will open.
     if (focused) LaunchedEffect(item) { onFocused(item) }
-    // Timed like a tile's own label, so the text arrives with the tile's growth.
-    val labelAlpha by animateFloatAsState(if (focused) 1f else 0f, tween(220), label = "upNextLabel")
+    // Clear the outgoing caption quickly so only one title reads as selected.
+    // The incoming text settles with the tile, without changing row height.
+    val labelAlpha by animateFloatAsState(
+        if (focused) 1f else 0f,
+        tween(if (focused) 175 else 95),
+        label = "upNextLabel",
+    )
     // Keep the measured title while this item remains in the lazy row. Moving
     // back up from the grid can then reveal it without rebuilding two text nodes.
-    var wasFocused by remember(item) { mutableStateOf(false) }
+    var wasFocused by remember(item.thumbnail, item.title) { mutableStateOf(false) }
     Column(Modifier.width(width)) {
         AppTile(
             label = remember(item, appName) {
@@ -189,6 +194,7 @@ private fun UpNextTile(
                 .then(if (focused) Modifier else Modifier.clearAndSetSemantics {})
                 .graphicsLayer {
                     alpha = labelAlpha
+                    translationY = (1f - labelAlpha) * 3.dp.toPx()
                     // The two lines don't overlap, so the fade needs no offscreen pass.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 },

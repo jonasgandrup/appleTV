@@ -125,8 +125,10 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     /** Focus back to the top row, on the app last focused there if it's still around. */
     fun focusDock() {
         // The app last focused there can be gone by now, which leaves its requester unattached.
-        val returned = focusedApp.value?.let { app -> runCatching { focusFor(app.packageName).requestFocus() }.isSuccess } ?: false
-        if (!returned) runCatching { firstFocus.requestFocus() }
+        val previous = focusedApp.value?.let { knownFocus(it.packageName) }
+        if (previous == null || runCatching { previous.requestFocus() }.isFailure) {
+            runCatching { firstFocus.requestFocus() }
+        }
     }
 
     /**
@@ -146,10 +148,10 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
         // send focus somewhere unexpected. Acts on a press that began here, not on the release of one
         // that closed an app or a menu.
         if (event.key == Key.Back) {
-            if (event.type == KeyEventType.KeyDown) backPressed = true
+            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) backPressed = true
             if (event.type == KeyEventType.KeyUp && backPressed) {
                 backPressed = false
-                back(drop)
+                if (!event.nativeKeyEvent.isCanceled) back(drop)
             }
             return true
         }

@@ -264,10 +264,9 @@ private class LiquidGlassNode(
         lens.scaleY = size.height / small.height
         lens.record(shape.density, layoutDirection, small) {
             scale(1f / lens.scaleX, 1f / lens.scaleY, Offset.Zero) {
-                // Down can arrive during an app-to-app fade. Blend both samples
-                // here so moving the dock never rebuilds two full-size textures.
-                if (previous != null) drawDockFrost(shape, previous, 1f)
-                drawDockFrost(shape, backdrop, if (previous == null) 1f else fade)
+                // Refract, light and cover each pixel once, even if the
+                // user moves down while the stage is crossfading.
+                drawDockFrost(shape, backdrop, previous, fade)
             }
         }
         drawLayer(lens)
@@ -275,9 +274,14 @@ private class LiquidGlassNode(
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun DrawScope.drawDockFrost(shape: GlassShape, image: ImageBitmap, alpha: Float) {
-        val brush = GlassLens.bent(image, window, origin, shape.size, shape.radius, shape.bend, dock = true)
-        drawRoundRect(brush, size = shape.size, cornerRadius = shape.corners, alpha = alpha)
+    private fun DrawScope.drawDockFrost(
+        shape: GlassShape, image: ImageBitmap, previous: ImageBitmap? = null, fade: Float = 1f,
+    ) {
+        val brush = GlassLens.bent(
+            image, window, origin, shape.size, shape.radius, shape.bend,
+            dock = true, previous = previous, fade = if (previous == null) 1f else fade,
+        )
+        drawRoundRect(brush, size = shape.size, cornerRadius = shape.corners)
     }
 
     private fun ContentDrawScope.recordGlass(layer: GraphicsLayer, shape: GlassShape, backdrop: ImageBitmap?, shadow: Boolean) {
@@ -312,7 +316,7 @@ private class LiquidGlassNode(
         if (clear && tint == LumenColors.GlassTintClear && backdrop != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         ) {
-            drawDockFrost(shape, backdrop, 1f)
+            drawDockFrost(shape, backdrop)
             drawGlassRim(corner, CLEAR_RIM_STRENGTH, shape.rim)
             return
         }
