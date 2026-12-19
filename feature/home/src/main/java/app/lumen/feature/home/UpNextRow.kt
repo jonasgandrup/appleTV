@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
@@ -64,6 +65,7 @@ internal fun UpNextRow(
     tileHeight: Dp = LumenDimens.ProgramTileHeight,
     focusScale: Float = PROGRAM_FOCUS_SCALE,
     cacheRow: Boolean = false,
+    canFocus: (() -> Boolean)? = null,
 ) {
     Column(modifier) {
         LumenText(
@@ -99,7 +101,8 @@ internal fun UpNextRow(
                     appName(item.packageName),
                     onOptions,
                     onItemFocused,
-                    if (index == 0) Modifier.focusRequester(firstTile) else Modifier,
+                    (if (index == 0) Modifier.focusRequester(firstTile) else Modifier)
+                        .then(if (canFocus == null) Modifier else Modifier.focusProperties { this.canFocus = canFocus() }),
                     tileWidth,
                     tileHeight,
                     focusScale,

@@ -72,3 +72,19 @@ class SettingsNavigationTest(unittest.TestCase):
         self.assertEqual("21", move(1580, 496))
         self.assertEqual("20", move(380, 496))
         self.assertIsNone(move(380, 752, True))
+
+
+class DockTimingTest(unittest.TestCase):
+    def test_excludes_old_and_pending_frames_and_keeps_stalls(self):
+        from measure_dock import display_gaps
+        latency = "16683333\n" + "".join(
+            f"0 {ms * 1000000} 0\n" for ms in [0, 10, 20, 36, 52, 420, 436, 452]
+        ) + "0 9223372036854775807 0\n"
+        self.assertEqual(display_gaps(10000000, latency), [16, 16, 368, 16, 16])
+
+    def test_rejects_empty_or_wrapped_history(self):
+        from measure_dock import display_gaps
+        for n in [0, 127]:
+            latency = "16683333\n" + "".join(f"0 {i + 1} 0\n" for i in range(n))
+            with self.assertRaises(ValueError):
+                display_gaps(0, latency)

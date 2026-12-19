@@ -198,6 +198,14 @@ open Atrium, focus the first dock tile, then leave the remote untouched and run
 `python3 tools/measure_vertical.py SERIAL --runs 5`. This uses SurfaceFlinger
 timestamps and reports frame gaps against the actual refresh period.
 
+For horizontal moves, start on the first tile with at least three pinned apps.
+Run `python3 tools/measure_dock.py SERIAL --runs 4` on each release with the
+same apps in the same order. Each pass moves right twice and left twice.
+The first line measures intervals between frames presented on screen. The
+second reports Android's rendering deadlines and 95th percentile frame time.
+Run once to warm the rows before comparing steady performance. Keep the
+first pass separately to check how newly loaded artwork affects navigation.
+
 ### Frame pacing and compilation
 
 The release includes Atrium-specific Android Runtime baseline profile rules in

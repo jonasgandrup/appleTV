@@ -12,13 +12,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -41,7 +43,9 @@ import app.lumen.core.designsystem.LumenType
 import app.lumen.core.designsystem.liquidGlass
 import app.lumen.core.designsystem.rememberFrostedWallpaper
 import app.lumen.core.settings.Wallpaper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** The dock, plus a peek of what's below it, as on tvOS, where the tops of the next row hint at more. */
@@ -75,11 +79,20 @@ fun HomeScreen(
 
     // The hero follows focus, falling back to the first pinned app (and dropping apps that were
     // hidden or uninstalled since they were focused).
-    val hero = remember {
+    val focused = remember {
         derivedStateOf {
             ui.focusedApp.value?.let { f -> state.appByPackage[f.packageName] }
                 ?: state.favorites.firstOrNull()
                 ?: state.allApps.firstOrNull()
+        }
+    }
+    // Let remote focus and the tile spring run before updating the shelf and
+    // backdrop. Repeated presses cancel work for apps the user only passes.
+    val hero = remember { mutableStateOf(focused.value) }
+    LaunchedEffect(focused) {
+        snapshotFlow { focused.value }.collectLatest { app ->
+            if (hero.value?.packageName != app?.packageName && app != null) delay(60)
+            hero.value = app
         }
     }
     val shelfArt = rememberShelfArt(hero, state.settings.ambientBackdrop, state.settings.removedPrograms, viewModel, ui)
@@ -198,9 +211,8 @@ fun HomeScreen(
 
             Box(Modifier.fillMaxSize()) {
                 StageTitle(
-                    hero = hero,
-                    shelfArt = shelfArt,
-                    firstRowTile = ui.recommendationsFirstTile,
+                    focused = focused,
+                    shelfArt = heroArt,
                     onProgramOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = false) },
                     onRecommendationFocused = { ui.focusedRecommendation.value = it },
                     modifier = Modifier.fillMaxWidth().height(stageHeight)
@@ -326,17 +338,15 @@ private fun StageBackdrop(
 
 @Composable
 private fun StageTitle(
-    hero: State<AppInfo?>,
+    focused: State<AppInfo?>,
     shelfArt: State<ShelfArt?>,
-    firstRowTile: FocusRequester,
     onProgramOptions: (UpNextItem, Rect) -> Unit,
     onRecommendationFocused: (UpNextItem) -> Unit,
     modifier: Modifier,
 ) {
-    val app = hero.value
     Hero(
-        shelfArt = shelfArt.value?.takeIf { it.packageName == app?.packageName },
-        firstRowTile = firstRowTile,
+        focused = focused,
+        shelfArt = shelfArt.value,
         onProgramOptions = onProgramOptions,
         onRecommendationFocused = onRecommendationFocused,
         modifier = modifier,

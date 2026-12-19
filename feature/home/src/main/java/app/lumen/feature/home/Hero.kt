@@ -8,14 +8,8 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +18,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,7 +31,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,71 +69,69 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun Hero(
+    focused: State<AppInfo?>,
     shelfArt: ShelfArt?,
-    firstRowTile: FocusRequester,
     onProgramOptions: (UpNextItem, Rect) -> Unit,
     onRecommendationFocused: (UpNextItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val wanted = shelfArt?.takeIf { it.recommendations.isNotEmpty() }
-    // Another app's row waits for focus to rest a moment, so gliding along the dock doesn't build and
-    // throw away a row of large tiles for every app passed, and the work of building one stays out of
-    // the first frames of the move. The same app's row, coming back or refreshed, shows at once.
-    var shown by remember { mutableStateOf(wanted) }
-    val lastShown = remember { arrayOf(wanted?.packageName) }
+    // Retain at most the visible preview and two recent ones. Keep their lazy
+    // layouts measured, but only place the rows participating in the fade.
+    var rows by remember { mutableStateOf(listOfNotNull(wanted)) }
+    var shown by remember { mutableStateOf(wanted?.packageName) }
+    var visited by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(wanted) {
-        if (wanted != null && wanted.packageName != lastShown[0]) delay(ROW_SETTLE_MS)
-        shown = wanted
-        if (wanted != null) lastShown[0] = wanted.packageName
-    }
-    if (wanted == null && lastShown[0] == null) {
-        Spacer(modifier)
-        return
+        if (shown != wanted?.packageName) {
+            shown = null
+            delay(90)
+        }
+        // A visited strip has a saved scroll position. Drop it on departure so
+        // returning to this app always starts with its first recommendation.
+        val next = wanted?.packageName
+        rows = if (wanted == null) emptyList() else {
+            val retained = rows.filterNot { it.packageName == next || it.packageName == visited }
+            (retained + wanted).takeLast(MAX_PREVIEWS)
+        }
+        if (visited != next) visited = null
+        shown = next
     }
     Box(modifier) {
-        // Keyed by app. The parent keeps this row measured while browsing below.
-        AnimatedContent(
-            // The last app's row goes at once, rather than waiting with the next.
-            targetState = shown?.takeIf { it.packageName == wanted?.packageName },
-            contentKey = { it?.packageName },
-            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            contentAlignment = Alignment.BottomStart,
-            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-            label = "recommendations",
-        ) { target ->
-            // Down into the space the list leaves above the dock's glass, so the row sits right over it.
-            if (target != null) {
-                // Keep the row fade outside its artwork cache.
-                val rowAlpha = transition.animateFloat(
-                    transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 150) },
-                    label = "rowAlpha",
-                ) { if (it == EnterExitState.Visible) 1f else 0f }
-                UpNextRow(
-                    items = target.recommendations,
-                    heading = target.heading,
-                    firstTile = firstRowTile,
-                    onOptions = onProgramOptions,
-                    onItemFocused = onRecommendationFocused,
-                    tileWidth = LumenDimens.ShelfRowTileWidth,
-                    tileHeight = LumenDimens.ShelfRowTileHeight,
-                    focusScale = SHELF_ROW_FOCUS_SCALE,
-                    cacheRow = true,
-                    modifier = Modifier
-                        .offset(y = LumenDimens.SafeVertical - 6.dp)
-                        .graphicsLayer {
-                            alpha = rowAlpha.value
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                        },
-                )
+        for (target in rows) key(target.packageName) {
+            val pkg = target.packageName
+            val active = shown == pkg
+            val opacity = remember { Animatable(0f) }
+            LaunchedEffect(active) {
+                opacity.animateTo(if (active) 1f else 0f, tween(if (active) 175 else 90))
             }
+            val first = remember { FocusRequester() }
+            val placed = remember { derivedStateOf { opacity.value > 0f } }
+            UpNextRow(
+                items = target.recommendations,
+                heading = target.heading,
+                firstTile = first,
+                onOptions = onProgramOptions,
+                onItemFocused = {
+                    visited = pkg
+                    onRecommendationFocused(it)
+                },
+                canFocus = { pkg == focused.value?.packageName },
+                tileWidth = LumenDimens.ShelfRowTileWidth,
+                tileHeight = LumenDimens.ShelfRowTileHeight,
+                focusScale = SHELF_ROW_FOCUS_SCALE,
+                cacheRow = true,
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .offset(y = LumenDimens.SafeVertical - 6.dp)
+                    .stageVisibility(opacity.asState(), placed),
+            )
         }
     }
 }
 
+private const val MAX_PREVIEWS = 3
+
 /** Large tiles grow less, so they stay clear of their neighbors. */
 private const val SHELF_ROW_FOCUS_SCALE = 1.05f
-/** Shorter than the old row's fade out, so the stage never stands empty between two rows. */
-private const val ROW_SETTLE_MS = 100L
 
 /**
  * The [hero]'s own row of programs from its TV channels, once focus has rested on it for a moment, so
@@ -442,7 +435,7 @@ private const val STAGE_MAX_GAIN = 1.8f
 private const val PHOTO_OVERLAY_WIDTH = 240
 private const val PHOTO_OVERLAY_HEIGHT = 135
 /** Finish near the end of the focus spring so the full scene can settle together. */
-private const val BACKDROP_FADE_MS = 280
+private const val BACKDROP_FADE_MS = 200
 
 private class StageImages(val image: ImageBitmap, val background: ImageBitmap?)
 
@@ -461,4 +454,5 @@ private class RecentStages : LinkedHashMap<StageKey, StageImages>(MAX_RECENT_STA
 
 /** A top row of six, and a couple more. */
 private const val MAX_RECENT_STAGES = 8
-private const val BACKDROP_SETTLE_MS = 110L
+// Let the row finish swapping before recording new glass layers.
+private const val BACKDROP_SETTLE_MS = 135L

@@ -44,6 +44,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Rect
@@ -60,6 +61,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -114,6 +116,8 @@ internal fun AppRow(
     // The glass is as wide as the tiles on it: a full row fills the screen's width, as on tvOS, and a short
     // one isn't left with a stretch of empty glass beside it. It follows as apps are moved in and out.
     val tiles = apps.size.coerceIn(1, LumenDimens.TilesPerRow)
+    val fits = LocalConfiguration.current.screenWidthDp.dp >=
+        LumenDimens.TileWidth * tiles + LumenDimens.TileSpacing * (tiles - 1) + LumenDimens.SafeHorizontal * 2
     val glassWidth by animateDpAsState(
         LumenDimens.TileWidth * tiles + LumenDimens.TileSpacing * (tiles - 1) + ShelfGlassOutset * 2,
         spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
@@ -138,13 +142,20 @@ internal fun AppRow(
             horizontalArrangement = Arrangement.spacedBy(LumenDimens.TileSpacing),
         ) {
             itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
+                val first = if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier
                 LauncherTile(
                     app = app,
                     actions = actions,
                     lifted = app.packageName == lifted?.packageName,
                     showLabel = false,
                     modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = TileSlide),
-                    tileModifier = if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier,
+                    tileModifier = first.focusProperties {
+                        // Only link visible neighbors. Narrow displays need lazy focus search.
+                        if (fits) {
+                            apps.getOrNull(index - 1)?.let { start = actions.focusFor(it.packageName) }
+                            apps.getOrNull(index + 1)?.let { end = actions.focusFor(it.packageName) }
+                        }
+                    },
                 )
             }
         }
