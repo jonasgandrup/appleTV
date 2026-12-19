@@ -1,0 +1,51 @@
+name: Android TV performance
+on:
+  push:
+    branches: [main, codex/atrium-tv-performance]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tv-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  navigation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build optimized APK
+        run: |
+          python3 -m unittest discover -s tools
+          ./gradlew testDebugUnitTest :app:assembleRelease
+      - name: Enable hardware virtualization
+        run: sudo chmod 666 /dev/kvm
+      - name: Exercise remote navigation on Android TV
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: python3 tools/tv_navigation.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tv-performance
+          path: |
+            tv-results/
+            **/build/reports/tests/
+          retention-days: 7
