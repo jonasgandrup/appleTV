@@ -1,0 +1,61 @@
+package app.lumen.core.designsystem
+
+/** Keep straight-alpha RGB out of neighboring pixels. Opaque artwork needs no conversion. */
+internal fun blurPixels(pixels: IntArray, width: Int, height: Int, radius: Int) {
+    val transparent = pixels.any { it ushr 24 != 255 }
+    if (transparent) for (i in pixels.indices) pixels[i] = premultiply(pixels[i])
+    val scratch = IntArray(pixels.size)
+    repeat(3) {
+        blurLines(pixels, scratch, width, height, radius, step = 1, lineStep = width)
+        blurLines(scratch, pixels, height, width, radius, step = width, lineStep = 1)
+    }
+    if (transparent) for (i in pixels.indices) pixels[i] = unpremultiply(pixels[i])
+}
+
+private fun premultiply(c: Int): Int {
+    val a = c ushr 24
+    return (a shl 24) or
+        (((c shr 16 and 0xFF) * a / 255) shl 16) or
+        (((c shr 8 and 0xFF) * a / 255) shl 8) or
+        ((c and 0xFF) * a / 255)
+}
+
+private fun unpremultiply(c: Int): Int {
+    val a = c ushr 24
+    if (a == 0) return 0
+    return (a shl 24) or
+        (((c shr 16 and 0xFF) * 255 / a).coerceAtMost(255) shl 16) or
+        (((c shr 8 and 0xFF) * 255 / a).coerceAtMost(255) shl 8) or
+        ((c and 0xFF) * 255 / a).coerceAtMost(255)
+}
+
+/** Clamp the edges and round down after each pass, just like a full box convolution. */
+private fun blurLines(
+    src: IntArray, dst: IntArray, length: Int, lines: Int, radius: Int, step: Int, lineStep: Int,
+) {
+    val n = 2 * radius + 1
+    for (line in 0 until lines) {
+        val base = line * lineStep
+        var a = 0
+        var r = 0
+        var g = 0
+        var b = 0
+        for (k in -radius..radius) {
+            val c = src[base + k.coerceIn(0, length - 1) * step]
+            a += c ushr 24
+            r += c shr 16 and 255
+            g += c shr 8 and 255
+            b += c and 255
+        }
+        for (i in 0 until length) {
+            dst[base + i * step] = ((a / n) shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+            // Only the two ends of the window change when advancing one pixel.
+            val left = src[base + (i - radius).coerceAtLeast(0) * step]
+            val right = src[base + (i + radius + 1).coerceAtMost(length - 1) * step]
+            a += (right ushr 24) - (left ushr 24)
+            r += (right shr 16 and 255) - (left shr 16 and 255)
+            g += (right shr 8 and 255) - (left shr 8 and 255)
+            b += (right and 255) - (left and 255)
+        }
+    }
+}

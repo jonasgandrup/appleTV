@@ -233,7 +233,7 @@ internal fun Backdrop(
     var coversWallpaper by remember { mutableStateOf(false) }
     // Going back to an app shows the stage it had, rather than blurring its picture all over again.
     val recent = remember { RecentStages() }
-    LaunchedEffect(preset, art, glow) {
+    LaunchedEffect(preset, art, glow, accent) {
         val first = current == null
         // Quick presses along the dock restart this effect before anything is baked or faded.
         if (!first) delay(BACKDROP_SETTLE_MS)
@@ -252,16 +252,21 @@ internal fun Backdrop(
             Triple(baked.asImageBitmap(), clear?.asImageBitmap(), background?.asImageBitmap())
         }.also { recent[key] = it }
         val opaque = !next.hasAlpha
-        coversWallpaper = coversWallpaper && opaque
-        previous = current
-        current = next
-        frost.previous = frost.image
-        frost.image = nextFrost
-        frost.background = nextBackground
-        frost.fade = if (first) 1f else 0f
-        if (!first) {
-            fade.snapTo(0f)
-            fade.animateTo(1f, tween(BACKDROP_FADE_MS)) { frost.fade = value }
+        // A quick reversal can return to the same cached image before the next
+        // bake starts. Skip the self-crossfade or finish an interrupted one.
+        if (next !== current) {
+            coversWallpaper = coversWallpaper && opaque
+            previous = current
+            current = next
+            frost.previous = frost.image
+            frost.image = nextFrost
+            frost.background = nextBackground
+            frost.fade = if (first) 1f else 0f
+            if (!first) fade.snapTo(0f)
+        }
+        if (fade.value < 1f) {
+            val remaining = (BACKDROP_FADE_MS * (1f - fade.value)).roundToInt().coerceAtLeast(1)
+            fade.animateTo(1f, tween(remaining)) { frost.fade = value }
         }
         // One full-screen image per frame from here on.
         previous = null

@@ -115,13 +115,38 @@ private class LiquidGlassNode(
     private var liveFrost: LiveFrost? = null
     private var origin = Offset.Zero
     private var window = IntSize.Zero
-    private var layer: GraphicsLayer? = null
+    private var layer: GlassLayer? = null
     private var movingLens: GraphicsLayer? = null
-    /** What the layer was last drawn with, so it's drawn again only when one of these changes. */
-    private var drawnFor: List<Any?>? = null
-    /** The glass as it was over the last frost, kept while the new frost fades in over it. */
-    private var fadingLayer: GraphicsLayer? = null
-    private var fadingDrawnFor: List<Any?>? = null
+    private var fadingLayer: GlassLayer? = null
+
+    /** Store the inputs alongside each recording so reversing a fade can reuse both layers. */
+    private inner class GlassLayer {
+        val graphics = requireGraphicsContext().createGraphicsLayer().apply {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+        private var recordedShape: GlassShape? = null
+        private var image: ImageBitmap? = null
+        private var previous: ImageBitmap? = null
+        private var fade = 0f
+        private var recordedOrigin = Offset.Zero
+        private var recordedWindow = IntSize.Zero
+
+        fun matches(shape: GlassShape, image: ImageBitmap?, previous: ImageBitmap? = null, fade: Float = 1f) =
+            recordedShape === shape && this.image === image && this.previous === previous && this.fade == fade &&
+                recordedOrigin == origin && recordedWindow == window
+
+        fun record(scope: ContentDrawScope, shape: GlassShape, image: ImageBitmap?, previous: ImageBitmap? = null, fade: Float = 1f) {
+            if (matches(shape, image, previous, fade)) return
+            scope.recordGlass(graphics, shape, image, previous, fade)
+            recordedShape = shape
+            this.image = image
+            this.previous = previous
+            this.fade = fade
+            recordedOrigin = origin
+            recordedWindow = window
+        }
+    }
+
     private var shape: GlassShape? = null
 
     fun update(corner: Dp, tint: Color, clear: Boolean) {
@@ -130,28 +155,22 @@ private class LiquidGlassNode(
         this.tint = tint
         this.clear = clear
         shape = null
-        drawnFor = null
-        fadingDrawnFor = null
         invalidateDraw()
     }
 
     override fun onAttach() {
-        val graphics = requireGraphicsContext()
-        layer = graphics.createGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
-        fadingLayer = graphics.createGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
+        layer = GlassLayer()
         readLocals()
     }
 
     override fun onDetach() {
         val graphics = requireGraphicsContext()
-        layer?.let(graphics::releaseGraphicsLayer)
-        fadingLayer?.let(graphics::releaseGraphicsLayer)
+        layer?.graphics?.let(graphics::releaseGraphicsLayer)
+        fadingLayer?.graphics?.let(graphics::releaseGraphicsLayer)
         movingLens?.let(graphics::releaseGraphicsLayer)
         movingLens = null
         layer = null
         fadingLayer = null
-        drawnFor = null
-        fadingDrawnFor = null
     }
 
     // The frost behind can change, as when a screen's capture arrives, so these are watched rather than read once.
@@ -179,8 +198,6 @@ private class LiquidGlassNode(
         val layer = layer ?: return drawContent()
         val shape = shape?.takeIf { it.size == size && it.density == density } ?: GlassShape(this, corner, tint, clear).also {
             shape = it
-            drawnFor = null
-            fadingDrawnFor = null
         }
         val frost = liveFrost
         val live = frost?.image
@@ -197,45 +214,28 @@ private class LiquidGlassNode(
             drawContent()
             return
         }
-        val fading = fadingLayer
-        if (previous != null && fading != null && shape.margin == 0f) {
-            // A new frost fading in, as after every move along the dock. Rather than bending both frosts
-            // afresh on every frame of the fade, the glass is drawn once over each and the two pictures
-            // are faded. Glass over a frost is the frost plus the same overlays, so that's the same
-            // picture. Only for glass without a shadow, which would darken where the two overlap.
-            val newKey = listOf(backdrop, null, 1f, origin, window)
-            val oldKey = listOf(previous, null, 1f, origin, window)
-            // The glass already drawn over the old frost is the one to fade from.
-            if (fadingDrawnFor != oldKey && drawnFor == oldKey) {
-                fadingLayer = layer
-                this@LiquidGlassNode.layer = fading
-                fadingDrawnFor = drawnFor
-                drawnFor = null
+        if (previous != null && shape.margin == 0f) {
+            // Only shadowless glass can crossfade without doubling the shadow.
+            // Allocate a second recording only when we actually need it.
+            var outgoing = fadingLayer ?: GlassLayer().also { fadingLayer = it }
+            var current = layer
+            if (layer.matches(shape, previous)) {
+                current = outgoing
+                outgoing = layer
+                fadingLayer = outgoing
+                this@LiquidGlassNode.layer = current
             }
-            val current = this@LiquidGlassNode.layer ?: return drawContent()
-            val outgoing = fadingLayer ?: return drawContent()
-            if (fadingDrawnFor != oldKey) {
-                fadingDrawnFor = oldKey
-                recordGlass(outgoing, shape, previous, null, 1f)
-            }
-            if (drawnFor != newKey) {
-                drawnFor = newKey
-                recordGlass(current, shape, backdrop, null, 1f)
-            }
-            outgoing.alpha = 1f
-            drawLayer(outgoing)
-            current.alpha = fade
-            drawLayer(current)
-            drawContent()
-            return
+            outgoing.record(this, shape, previous)
+            current.record(this, shape, backdrop)
+            outgoing.graphics.alpha = 1f
+            drawLayer(outgoing.graphics)
+            current.graphics.alpha = fade
+            drawLayer(current.graphics)
+        } else {
+            layer.record(this, shape, backdrop, previous, fade)
+            layer.graphics.alpha = 1f
+            drawLayer(layer.graphics)
         }
-        val key = listOf(backdrop, previous, fade, origin, window)
-        if (key != drawnFor) {
-            drawnFor = key
-            recordGlass(layer, shape, backdrop, previous, fade)
-        }
-        layer.alpha = 1f
-        drawLayer(layer)
         drawContent()
     }
 

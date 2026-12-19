@@ -95,52 +95,6 @@ private const val BACKGROUND_FROST_MAX_LUMINANCE = 0.2f
  */
 fun Bitmap.blurred(radius: Int): Bitmap {
     val pixels = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
-    // Blurred premultiplied, so a transparent pixel's hidden color can't bleed into its neighbors.
-    for (i in pixels.indices) pixels[i] = premultiply(pixels[i])
-    repeat(3) { boxBlur(pixels, width, height, radius) }
-    for (i in pixels.indices) pixels[i] = unpremultiply(pixels[i])
+    blurPixels(pixels, width, height, radius)
     return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-}
-
-private fun premultiply(c: Int): Int {
-    val a = c ushr 24
-    return (a shl 24) or
-        (((c shr 16 and 0xFF) * a / 255) shl 16) or
-        (((c shr 8 and 0xFF) * a / 255) shl 8) or
-        ((c and 0xFF) * a / 255)
-}
-
-private fun unpremultiply(c: Int): Int {
-    val a = c ushr 24
-    if (a == 0) return 0
-    return (a shl 24) or
-        (((c shr 16 and 0xFF) * 255 / a).coerceAtMost(255) shl 16) or
-        (((c shr 8 and 0xFF) * 255 / a).coerceAtMost(255) shl 8) or
-        ((c and 0xFF) * 255 / a).coerceAtMost(255)
-}
-
-/** One separable box-blur pass, in place. */
-private fun boxBlur(pixels: IntArray, width: Int, height: Int, radius: Int) {
-    val out = IntArray(pixels.size)
-    fun pass(src: IntArray, dst: IntArray, length: Int, lines: Int, step: Int, lineStep: Int) {
-        for (line in 0 until lines) {
-            for (i in 0 until length) {
-                var a = 0
-                var r = 0
-                var g = 0
-                var b = 0
-                for (k in -radius..radius) {
-                    val c = src[line * lineStep + i.plus(k).coerceIn(0, length - 1) * step]
-                    a += c ushr 24
-                    r += (c shr 16) and 0xFF
-                    g += (c shr 8) and 0xFF
-                    b += c and 0xFF
-                }
-                val n = 2 * radius + 1
-                dst[line * lineStep + i * step] = ((a / n) shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
-            }
-        }
-    }
-    pass(pixels, out, width, height, step = 1, lineStep = width)
-    pass(out, pixels, height, width, step = width, lineStep = 1)
 }
