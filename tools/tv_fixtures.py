@@ -72,6 +72,20 @@ def build_tiles(directory, count=COUNT):
 
 
 def install_tiles(adb):
+    directory = Path("fixtures")
+    if directory.is_dir():
+        for index in range(COUNT):
+            adb("install", str(directory / f"{PREFIX}{index:02}.apk"))
+        return
     with tempfile.TemporaryDirectory() as tmp:
         for apk in build_tiles(Path(tmp)):
             adb("install", str(apk))
+
+
+if __name__ == "__main__":
+    # Only signed test APKs need to move to the emulator runner.
+    output = Path("fixtures")
+    output.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        for apk in build_tiles(Path(tmp)):
+            shutil.copyfile(apk, output / apk.name)

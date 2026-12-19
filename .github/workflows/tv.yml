@@ -10,13 +10,50 @@ permissions:
   contents: read
 
 concurrency:
-  group: tv-${{ github.ref }}
+  group: tv-paired-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  navigation:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        version: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","base"]' || '["candidate"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.version == 'base' && github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build optimized APK
+        if: matrix.version == 'candidate'
+        run: |
+          python3 -m unittest discover -s tools
+          ./gradlew --build-cache testDebugUnitTest :app:assembleRelease
+      - name: Build comparison APK
+        if: matrix.version == 'base'
+        run: ./gradlew --build-cache :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.version }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.version == 'candidate'
+        with:
+          name: test-reports
+          path: '**/build/reports/tests/'
+          retention-days: 7
+
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,22 +62,35 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Test and build optimized APK
-        run: |
-          python3 -m unittest discover -s tools
-          ./gradlew testDebugUnitTest :app:assembleRelease
-      - name: Check out the comparison version
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
+      - run: python3 tools/tv_fixtures.py
+      - uses: actions/upload-artifact@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: comparison
+          name: tv-fixtures
+          path: fixtures/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  navigation:
+    needs: [build, fixtures]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
           persist-credentials: false
-      - name: Build comparison APK
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate
+          path: app/build/outputs/apk/release
+      - uses: actions/download-artifact@v4
         if: github.event_name == 'pull_request'
-        working-directory: comparison
-        run: ./gradlew :app:assembleRelease
+        with:
+          name: release-base
+          path: comparison/app/build/outputs/apk/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: tv-fixtures
+          path: fixtures
       - name: Enable hardware virtualization
         run: sudo chmod 666 /dev/kvm
       - name: Exercise remote navigation on Android TV
@@ -67,5 +117,5 @@ jobs:
           name: tv-performance
           path: |
             tv-results/
-            **/build/reports/tests/
+            tools/display_pacing.py
           retention-days: 7

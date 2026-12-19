@@ -156,8 +156,12 @@ Dependencies only point inward: features depend on `core/*`; `core` modules don'
 
 The **Android TV performance** GitHub Actions workflow runs the JVM and Python tests,
 builds the R8 release APK and opens it on a fresh Android TV 14 emulator at 1080p.
-On pull requests it tests the base version first on the same emulator. Each build
-gets a warm-up, three passes at normal animation speed and a left-edge focus test.
+Both releases and the 26 test packages build in parallel. Only preparation is
+parallel. Navigation always runs sequentially on one emulator.
+On pull requests both builds run on the same emulator with a clean install
+for each. Odd workflow run numbers start with the base and even numbers start
+with the candidate. Check the order in the job summary. Comparing both orders
+can reveal bias from system caches or load changes. Each build gets a warm-up, three passes at normal animation speed and a left-edge focus test.
 It installs 26 temporary TV apps to populate the grid, moves across the dock,
 scrolls through four rows, then uses Back to return. It launches two neighboring
 test activities with Select and verifies that Atrium regains focus after each
@@ -184,8 +188,8 @@ The workflow saves XML snapshots before, during and after removal, plus
 `after-removal.png` for checking the caption and progress bar.
 
 Open the workflow run's summary for the timing table. The `tv-performance` artifact
-retains screenshots, raw `gfxinfo` data, memory statistics, crash logs and unit test
-reports for seven days. Open the separate navigation trace in Perfetto to inspect
+retains screenshots, raw `gfxinfo` data, memory statistics and crash logs for
+seven days. JVM reports are in `test-reports`. Open the separate navigation trace in Perfetto to inspect
 thread scheduling, rendering and garbage collection during a sequence of remote presses.
 The summary measures time from intended vsync to frame
 completion. Pipelining can make this longer than one refresh even when the display

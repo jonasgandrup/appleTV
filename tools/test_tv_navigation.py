@@ -3,6 +3,21 @@ import unittest
 from tv_navigation import frame_times
 
 
+class BenchmarkOrderTest(unittest.TestCase):
+    def test_alternates_only_paired_runs_and_keeps_labels_with_their_apks(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tv_navigation import APK, build_order
+        with TemporaryDirectory() as root:
+            comparison = Path(root) / "base.apk"
+            candidate = ("candidate", APK)
+            base = ("base", comparison)
+            self.assertEqual([candidate], build_order(comparison, 2))
+            comparison.touch()
+            self.assertEqual([base, candidate], build_order(comparison, 1))
+            self.assertEqual([candidate, base], build_order(comparison, 2))
+
+
 class FrameTimesTest(unittest.TestCase):
     def test_selects_unflagged_completed_frames_by_column_name(self):
         dump = """Stats since: 345ns

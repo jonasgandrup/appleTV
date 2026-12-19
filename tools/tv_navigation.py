@@ -363,6 +363,16 @@ def benchmark(label, apk):
                 summary.write((out / "summary.md").read_text())
 
 
+def build_order(comparison, run):
+    # Alternate which APK gets a warmed system image across Actions runs.
+    # Preserve the order when rerunning the same job.
+    candidate = ("candidate", APK)
+    if not comparison.exists():
+        return [candidate]
+    base = ("base", comparison)
+    return [base, candidate] if run % 2 else [candidate, base]
+
+
 def main():
     if shell("getprop ro.kernel.qemu") != "1":
         raise RuntimeError("Run only on a disposable emulator")
@@ -372,17 +382,20 @@ def main():
     install_tiles(adb)
     print(shell(f"am start -W -n {PREFIX}00/.SeedActivity"))
     print(shell("logcat -d -s AtriumFixture:I"))
-    comparison = Path("comparison") / APK
-    if comparison.exists():
-        try:
-            benchmark("base", comparison)
-        finally:
-            # Save candidate measurements even if a base-only assertion fails.
-            # Any failure in the base still fails the job.
+    builds = build_order(Path("comparison") / APK, int(os.environ.get("GITHUB_RUN_NUMBER", "1")))
+    order = " → ".join(label for label, _ in builds)
+    print(f"Android TV installation order: {order}")
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print(f"**Android TV installation order** {order}\n", file=summary)
+    try:
+        benchmark(*builds[0])
+    finally:
+        if len(builds) == 2:
+            # Keep both sets of measurements even if a functional check
+            # failed. The original exception still fails the workflow.
             adb("uninstall", APP)
-            benchmark("candidate", APK)
-    else:
-        benchmark("candidate", APK)
+            benchmark(*builds[1])
 
 
 if __name__ == "__main__":
