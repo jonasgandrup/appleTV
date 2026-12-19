@@ -21,10 +21,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import java.text.Collator
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Discovers launchable apps and keeps the list current as packages are installed,
@@ -34,11 +32,12 @@ class AppRepository(context: Context, scope: CoroutineScope) {
 
     private val context = context.applicationContext
     private val pm = this.context.packageManager
-    private val cache = ConcurrentHashMap<String, AppInfo>()
+    private val changes = PackageChanges()
+    // Only the sequential IO collector touches this cache.
+    private val cache = linkedMapOf<String, AppInfo>()
 
     /** `null` until the first scan completes. */
     val apps: StateFlow<List<AppInfo>?> = packageChanges()
-        .onStart { emit(Unit) }
         .conflate()
         .map { queryApps() }
         .flowOn(Dispatchers.IO)
@@ -47,7 +46,14 @@ class AppRepository(context: Context, scope: CoroutineScope) {
     private fun packageChanges(): Flow<Unit> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                intent.data?.schemeSpecificPart?.let(cache::remove)
+                // An upgrade sends removed, added and replaced. Keep the old
+                // tile and its focus until the new package is ready.
+                if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false) &&
+                    intent.action != Intent.ACTION_PACKAGE_REPLACED
+                ) return
+                val name = intent.data?.schemeSpecificPart ?: return
+                if (name == context.packageName) return
+                changes.mark(name)
                 trySend(Unit)
             }
         }
@@ -59,26 +65,38 @@ class AppRepository(context: Context, scope: CoroutineScope) {
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        trySend(Unit) // Register first, so even the initial scan cannot miss an update.
         awaitClose { context.unregisterReceiver(receiver) }
     }
 
     private fun queryApps(): List<AppInfo> {
-        // TV activities win over phone activities from the same package.
-        val entries = LinkedHashMap<String, Pair<ResolveInfo, Boolean>>()
-        resolve(Intent.CATEGORY_LEANBACK_LAUNCHER).forEach { entries.putIfAbsent(it.activityInfo.packageName, it to true) }
-        resolve(Intent.CATEGORY_LAUNCHER).forEach { entries.putIfAbsent(it.activityInfo.packageName, it to false) }
-        entries.remove(context.packageName)
-
-        val collator = Collator.getInstance()
-        return entries.values
-            .mapNotNull { (info, isTv) ->
-                runCatching { cache.getOrPut(info.activityInfo.packageName) { load(info, isTv) } }.getOrNull()
+        val changed = changes.drain()
+        if (changed == null || changed.isNotEmpty()) {
+            // A single install only needs the changed package. A burst uses
+            // two queries total, even when many apps update at once.
+            val target = changed?.singleOrNull()
+            val entries = linkedMapOf<String, Pair<ResolveInfo, Boolean>>()
+            fun collect(category: String, isTv: Boolean) {
+                for (info in resolve(category, target)) {
+                    val name = info.activityInfo.packageName
+                    if (name != context.packageName && (changed == null || name in changed)) {
+                        entries.putIfAbsent(name, info to isTv)
+                    }
+                }
             }
-            .sortedWith(compareBy(collator) { it.label })
+            collect(Intent.CATEGORY_LEANBACK_LAUNCHER, true)
+            if (target == null || target !in entries) collect(Intent.CATEGORY_LAUNCHER, false)
+            changed?.forEach { if (it !in entries) cache.remove(it) }
+            for ((name, entry) in entries) {
+                val (info, isTv) = entry
+                runCatching { load(info, isTv) }.getOrNull()?.let { cache[name] = it }
+            }
+        }
+        return cache.values.sortedWith(compareBy(Collator.getInstance()) { it.label })
     }
 
-    private fun resolve(category: String): List<ResolveInfo> {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
+    private fun resolve(category: String, target: String?): List<ResolveInfo> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(category).setPackage(target)
         return if (Build.VERSION.SDK_INT >= 33) {
             pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
         } else {
