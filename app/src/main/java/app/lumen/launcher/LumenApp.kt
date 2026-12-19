@@ -1,5 +1,6 @@
 package app.lumen.launcher
 
+import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lumen.core.designsystem.LocalUiSounds
@@ -40,8 +42,14 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 private enum class Destination { Home, Settings }
 
 @Composable
-fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterRequests: MutableSharedFlow<Unit>) {
+fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterRequests: MutableSharedFlow<Unit>, window: Window) {
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
+    val report by container.profiler.report.collectAsStateWithLifecycle()
+    val record = destination == Destination.Home && report?.enabled == true
+    LifecycleResumeEffect(record, window) {
+        val stop = if (record) container.profiler.start(window) else null
+        onPauseOrDispose { stop?.invoke() }
+    }
     // Re-broadcast Home presses to the home screen only once it's showing. Coming back from an app
     // isn't one: focus stays on the tile the app was opened from, as on tvOS.
     val homeScreenPresses = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
@@ -115,6 +123,7 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
                         },
                     )
                     Destination.Settings -> SettingsScreen(
+                        profiler = container.profiler,
                         viewModel = viewModel(factory = SettingsViewModel.factory(container.settings, container.apps, container.wallpapers)),
                     )
                 }

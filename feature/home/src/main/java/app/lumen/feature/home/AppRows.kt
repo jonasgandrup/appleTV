@@ -29,6 +29,9 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
@@ -39,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -57,6 +61,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -72,6 +77,7 @@ import kotlinx.coroutines.launch
 
 /** Room above and below grid tiles for the focus scale and label, keeping tvOS's 50 dp between rows. */
 private val RowVerticalPadding = 12.dp
+internal val GridBottomPadding = 48.dp
 
 internal class TileActions(
     /** Opens the app; the bundle carries the zoom-from-tile launch animation. */
@@ -177,6 +183,7 @@ internal fun AppGrid(
     firstTileFocus: FocusRequester? = null,
     settingsFocus: FocusRequester? = null,
     deferLowerRows: Boolean = false,
+    scroll: HomeScroll? = null,
 ) {
     // When launching on the dock only the first grid row can be visible or
     // receive the first Down. Attach the rest after that first frame. Restored
@@ -187,6 +194,15 @@ internal fun AppGrid(
         complete = true
     }
     val visibleTiles = if (complete) tiles else tiles.take(LumenDimens.TilesPerRow)
+    val columns = LumenDimens.TilesPerRow
+    val rows = (visibleTiles.size + columns - 1) / columns
+    val bottom = with(LocalDensity.current) { GridBottomPadding.roundToPx() }
+    var stride by remember { mutableIntStateOf(0) }
+    // Preserve placement and focus even for distant tiles. Only invalidate
+    // drawing when an entire row enters or leaves the buffered viewport.
+    val drawnRows = remember(scroll, rows, bottom) {
+        derivedStateOf(structuralEqualityPolicy()) { scroll?.gridRows(rows, stride, bottom) ?: (0 until rows) }
+    }
     Layout(
         modifier = modifier
             .fillMaxWidth()
@@ -195,24 +211,29 @@ internal fun AppGrid(
             visibleTiles.forEachIndexed { index, tile ->
                 key(tile.key) {
                     val first = if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier
+                    val placement = if (scroll == null || rows <= 3) TilePlacement else {
+                        TilePlacement.drawWithContent {
+                            if (index / columns in drawnRows.value) drawContent()
+                        }
+                    }
                     when (tile) {
                         is GridTile.App -> LauncherTile(
                             app = tile.item.app,
                             actions = actions,
                             lifted = tile.key == lifted?.key,
-                            modifier = TilePlacement,
+                            modifier = placement,
                             tileModifier = first,
                         )
                         is GridTile.Folder -> FolderTile(
                             folder = tile.item,
                             actions = actions,
                             lifted = tile.key == lifted?.key,
-                            modifier = TilePlacement,
+                            modifier = placement,
                             tileModifier = first,
                         )
                         GridTile.Settings -> SettingsTile(
                             onClick = onOpenSettings,
-                            modifier = TilePlacement,
+                            modifier = placement,
                             tileModifier = if (settingsFocus != null) first.focusRequester(settingsFocus) else first,
                         )
                     }
@@ -220,12 +241,11 @@ internal fun AppGrid(
             }
         },
     ) { measurables, constraints ->
-        val columns = LumenDimens.TilesPerRow
         val step = (LumenDimens.TileWidth + LumenDimens.TileSpacing).roundToPx()
         val rowGap = (RowVerticalPadding * 2).roundToPx()
         val placeables = measurables.map { it.measure(Constraints()) }
         val cellHeight = placeables.maxOfOrNull { it.height } ?: 0
-        val rows = (placeables.size + columns - 1) / columns
+        stride = cellHeight + rowGap
         val height = (rows * cellHeight + (rows - 1) * rowGap).coerceAtLeast(0)
         layout(constraints.maxWidth, height) {
             placeables.forEachIndexed { i, placeable ->

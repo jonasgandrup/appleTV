@@ -8,6 +8,7 @@ import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.designsystem.UiSounds
 import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
+import app.lumen.core.system.HomeProfiler
 import app.lumen.feature.home.homeCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ class LumenApplication : Application() {
 class AppContainer(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    val profiler = HomeProfiler(context)
     val settings = SettingsRepository(context)
     val apps = AppRepository(context, scope)
     val launcher = AppLauncher(context)

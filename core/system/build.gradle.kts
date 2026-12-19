@@ -18,6 +18,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation(project(":core:settings"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)

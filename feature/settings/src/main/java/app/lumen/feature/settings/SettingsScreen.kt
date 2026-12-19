@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -87,6 +88,7 @@ import app.lumen.core.settings.LauncherSettings
 import app.lumen.core.settings.Wallpaper
 import app.lumen.core.system.DeviceStatus
 import app.lumen.core.system.HomeOverride
+import app.lumen.core.system.HomeProfiler
 import app.lumen.core.system.SystemActions
 
 /** Where a page sits in the tree, what it's for, and the picture beside its list. */
@@ -99,6 +101,7 @@ private enum class SettingsPage(val title: String, val parent: SettingsPage?, @D
     Sound("Sound", Main, R.drawable.ic_settings_sound, "Interface sounds, and what's playing."),
     HomeButton("Remote and Home Button", Main, R.drawable.ic_settings_remote, "What the remote's Home button does."),
     System("System", Main, R.drawable.ic_settings_info, "This TV, and Atrium."),
+    Performance("Performance", System, R.drawable.ic_settings_info, "Home screen timings on this TV."),
 }
 
 /** What the column beside the list shows: tvOS keeps a large picture and the focused row's explanation there. */
@@ -110,7 +113,7 @@ private data class SettingsVisual(@DrawableRes val glyph: Int, val text: String)
  * to and go back the way they came. Always opens at the top, whatever was open last.
  */
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel) {
+fun SettingsScreen(viewModel: SettingsViewModel, profiler: HomeProfiler) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var page by remember { mutableStateOf(SettingsPage.Main) }
     // The row each page was opened from, which takes focus again on the way back.
@@ -211,7 +214,8 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                         SettingsPage.HiddenApps -> HiddenAppsPage(viewModel)
                         SettingsPage.Sound -> SoundPage(rows, settings, viewModel)
                         SettingsPage.HomeButton -> HomeButtonPage(rows, settings, viewModel)
-                        SettingsPage.System -> SystemPage(rows)
+                        SettingsPage.System -> SystemPage(rows, ::open)
+                        SettingsPage.Performance -> PerformancePage(rows, profiler)
                     }
                 }
             }
@@ -362,7 +366,7 @@ private fun MainPage(rows: SettingsRows, onOpen: (SettingsPage, String) -> Unit)
         SettingsPage.Apps to "Phone apps, and apps you've hidden.",
         SettingsPage.Sound to "Click sounds, and Now Playing in Control Center.",
         SettingsPage.HomeButton to "Make the remote's Home button open Atrium.",
-        SettingsPage.System to "Android Settings, Google TV and About.",
+        SettingsPage.System to "Android Settings, Google TV, About and Performance.",
     )
     RowsPage { initial ->
         items(topics, key = { it.first.name }) { (topic, hint) ->
@@ -542,7 +546,7 @@ private fun HomeButtonPage(rows: SettingsRows, settings: LauncherSettings, viewM
 }
 
 @Composable
-private fun SystemPage(rows: SettingsRows) {
+private fun SystemPage(rows: SettingsRows, onOpen: (SettingsPage, String) -> Unit) {
     val context = LocalContext.current
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -580,6 +584,65 @@ private fun SystemPage(rows: SettingsRows) {
                 onClick = { SystemActions.openAppInfo(context, context.packageName) },
             )
         }
+        item {
+            SettingsRow(
+                rows, initial, title = "Performance",
+                hint = "Review Home screen frame timing and remote response on this TV.",
+                chevron = true,
+                onClick = { onOpen(SettingsPage.Performance, "Performance") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PerformancePage(rows: SettingsRows, profiler: HomeProfiler) {
+    val snapshot by profiler.report.collectAsStateWithLifecycle()
+    val report = snapshot ?: return
+    var confirming by remember { mutableStateOf(false) }
+    fun time(value: Int?) = value?.let { "$it ms" } ?: "—"
+
+    RowsPage { initial ->
+        item {
+            SettingsRow(
+                rows, initial, title = "Record Home performance", first = true,
+                value = onOff(report.enabled),
+                hint = "The last 1,800 frames stay on this TV. P95 means 95% of samples took this long or less.",
+                onClick = { confirming = false; profiler.toggle() },
+            )
+        }
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Metric("Home frames", report.frames.toString())
+                Metric("Over deadline", report.missed.toString())
+                Metric("Frame time · P95 / worst", "${time(report.p95)} / ${time(report.worst)}")
+                Metric("Vertical moves · P95", time(report.vertical))
+                Metric("Horizontal moves · P95", time(report.horizontal))
+                Metric("Draw / GPU · P95", "${time(report.draw)} / ${time(report.gpu)}")
+                Metric("Remote to frame · P95", time(report.response))
+                Metric("Remote samples", report.responses.toString())
+                Metric("Missing frame reports", report.lostReports.toString())
+            }
+        }
+        item {
+            SettingsRow(
+                rows, initial, title = if (confirming) "Select again to clear" else "Clear measurements",
+                hint = "Remote timing estimates the time from a press to a new frame finishing. The TV can add display delay.",
+                onClick = {
+                    if (confirming) profiler.clear()
+                    confirming = !confirming
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Metric(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        LumenText(label, LumenType.Caption, color = LumenColors.TextSecondary)
+        LumenText(value, LumenType.Caption)
     }
 }
 

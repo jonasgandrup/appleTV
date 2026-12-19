@@ -15,6 +15,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -77,7 +78,7 @@ internal fun Modifier.homeScroll(scroll: HomeScroll) =
         .layout { measurable, constraints ->
             val rows = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
             val height = constraints.maxHeight
-            Snapshot.withoutReadObservation { scroll.resize(rows.height - height) }
+            Snapshot.withoutReadObservation { scroll.resize(rows.height - height, height) }
             layout(rows.width, height) {
                 rows.placeWithLayer(0, 0) { translationY = -scroll.value }
             }
@@ -106,7 +107,8 @@ private val BrowseSpec = tween<Float>(FULL_MOVE_MS, easing = BrowseEasing)
 internal class HomeScroll(initial: Float = 0f) {
     var value by mutableFloatStateOf(initial)
         private set
-    private var limit = Float.MAX_VALUE
+    private var limit by mutableFloatStateOf(Float.MAX_VALUE)
+    private var viewport by mutableIntStateOf(0)
     val state = ScrollableState { delta ->
         val before = value
         val requested = before + delta
@@ -116,12 +118,29 @@ internal class HomeScroll(initial: Float = 0f) {
         if (value == requested) delta else value - before
     }
 
-    fun resize(overflow: Int) {
+    fun resize(overflow: Int, viewportHeight: Int = 0) {
+        viewport = viewportHeight
         limit = overflow.coerceAtLeast(0).toFloat()
         if (value > limit) value = limit
+    }
+
+    fun gridRows(rows: Int, stride: Int, bottomPadding: Int): IntRange {
+        if (viewport == 0 || limit == 0f || stride <= 0) return 0 until rows
+        // The grid ends just above the bottom padding. Work back from the
+        // scroll limit so changes to the dock or Continue Watching are automatic.
+        val gridBottom = viewport + (limit - value) - bottomPadding
+        return visibleGridRows(rows, stride, gridBottom, viewport)
     }
 
     suspend fun toTop() {
         if (value != 0f) state.animateScrollBy(-value, BrowseSpec)
     }
+}
+
+/** Keep a spare row at either edge for shadows and fast direction reversals. */
+internal fun visibleGridRows(count: Int, stride: Int, bottom: Float, viewport: Int): IntRange {
+    val top = bottom - count * stride
+    val first = ((-top / stride).toInt() - 1).coerceAtLeast(0)
+    val last = (((viewport - top) / stride).toInt() + 1).coerceAtMost(count - 1)
+    return first..last
 }

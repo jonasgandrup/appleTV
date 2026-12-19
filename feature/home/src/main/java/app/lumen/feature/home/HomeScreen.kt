@@ -214,7 +214,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() }
                         .homeScroll(ui.scroll)
-                        .padding(top = LumenDimens.SafeVertical, bottom = 48.dp),
+                        .padding(top = LumenDimens.SafeVertical, bottom = GridBottomPadding),
                 ) {
                     if (dock.isEmpty()) {
                         EmptyShelf()
@@ -257,6 +257,7 @@ fun HomeScreen(
                     }
                     AppGrid(
                         tiles = gridTiles,
+                        scroll = if (editor.active) null else ui.scroll,
                         actions = gridActions,
                         onOpenSettings = { tile ->
                             viewModel.lastFocusKey = SETTINGS_FOCUS_KEY

@@ -117,6 +117,7 @@ private class LiquidGlassNode(
     private var window = IntSize.Zero
     private var layer: GlassLayer? = null
     private var movingLens: GraphicsLayer? = null
+    private var outsideWindow = false
     private var fadingLayer: GlassLayer? = null
 
     /** Store the inputs alongside each recording so reversing a fade can reuse both layers. */
@@ -155,6 +156,7 @@ private class LiquidGlassNode(
         this.tint = tint
         this.clear = clear
         shape = null
+        outsideWindow = false
         invalidateDraw()
     }
 
@@ -191,12 +193,19 @@ private class LiquidGlassNode(
         // The glass moved, as the dock does when the home screen scrolls, so the frost has to slide under it.
         origin = newOrigin
         window = newWindow
+        // The dock remains focusable above the viewport. Stop recording its
+        // lens as other rows scroll and refresh it once on the way back.
+        val outside = clear && tint == LumenColors.GlassTintClear &&
+            (origin.y + coordinates.size.height <= 0f || origin.y >= window.height)
+        if (outside && outsideWindow) return
+        outsideWindow = outside
         invalidateDraw()
     }
 
     override fun ContentDrawScope.draw() {
+        if (outsideWindow) return drawContent()
         val layer = layer ?: return drawContent()
-        val shape = shape?.takeIf { it.size == size && it.density == density } ?: GlassShape(this, corner, tint, clear).also {
+        val shape = shape?.takeIf { it.size == size && it.density.density == density && it.density.fontScale == fontScale } ?: GlassShape(this, corner, tint, clear).also {
             shape = it
         }
         val frost = liveFrost
@@ -249,7 +258,7 @@ private class LiquidGlassNode(
         val small = shape.lensSize
         lens.scaleX = size.width / small.width
         lens.scaleY = size.height / small.height
-        lens.record(Density(density, fontScale), layoutDirection, small) {
+        lens.record(shape.density, layoutDirection, small) {
             scale(1f / lens.scaleX, 1f / lens.scaleY, Offset.Zero) {
                 // Down can arrive during an app-to-app fade. Blend both samples
                 // here so moving the dock never rebuilds two full-size textures.
@@ -271,7 +280,7 @@ private class LiquidGlassNode(
         val margin = shape.margin
         layer.topLeft = IntOffset(-margin.roundToInt(), -margin.roundToInt())
         // Its own Density: handed this scope, the recording would ask it for its density, which asks the recording.
-        layer.record(Density(density, fontScale), layoutDirection, IntSize((size.width + margin * 2).roundToInt(), (size.height + margin * 2).roundToInt())) {
+        layer.record(shape.density, layoutDirection, IntSize((size.width + margin * 2).roundToInt(), (size.height + margin * 2).roundToInt())) {
             translate(margin, margin) {
                 // The glass's own size, not the layer's, for everything measured from its edges.
                 withSize(shape.size) { drawGlass(shape, backdrop, previous, fade) }
@@ -328,7 +337,7 @@ private class LiquidGlassNode(
 /** What a sheet of glass of one size looks like, worked out once rather than on every draw. */
 private class GlassShape(scope: DrawScope, corner: Dp, tint: Color, clear: Boolean) {
     val size = scope.size
-    val density = scope.density
+    val density = Density(scope.density, scope.fontScale)
     val radius = min(with(scope) { corner.toPx() }, size.minDimension / 2)
     val corners = CornerRadius(radius)
     val rim = glassRimBrush(size)

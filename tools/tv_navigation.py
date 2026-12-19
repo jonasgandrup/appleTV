@@ -6,6 +6,7 @@ from pathlib import Path
 import statistics
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 
 from tv_fixtures import PREFIX, install_tiles
 
@@ -126,6 +127,47 @@ def test_app_switch(out):
     check_focus()
 
 
+def test_profiler(out):
+    """Use only the TV remote, after all timed samples have been saved."""
+    def read_page(name):
+        check_focus()
+        shell("uiautomator dump /sdcard/atrium.xml")
+        tree = shell("cat /sdcard/atrium.xml")
+        (out / f"{name}.xml").write_text(tree)
+        return ET.fromstring(tree)
+
+    def keys(sequence):
+        shell(f"for key in {sequence}; do input keyevent $key; sleep 0.4; done; sleep 1")
+
+    # From the first Continue tile, go to the last row, then the right edge.
+    keys("20 20 20 20 20 20 20 22 22 22 22 22")
+    grid = read_page("settings-tile")
+    focus = grid.find(".//node[@focused='true']")
+    if focus is None or not any(n.get("content-desc") == "Settings" for n in focus.iter()):
+        raise RuntimeError("Could not reach the Settings tile")
+    keys("23")
+    keys("20 20 20 20 23")
+    keys("20 20 20 23")
+    page = read_page("performance")
+    (out / "performance.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    labels = [n.get("text") for n in page.iter() if n.get("text")]
+    for field in ("Home frames", "Remote samples"):
+        if field not in labels or not int(labels[labels.index(field) + 1]):
+            raise RuntimeError(f"No profiler data for {field}")
+    keys("23")
+    if read_page("paused").find(".//node[@text='Off']") is None:
+        raise RuntimeError("Recording did not pause")
+    keys("20 23 23")
+    cleared = [n.get("text") for n in read_page("cleared").iter() if n.get("text")]
+    if cleared[cleared.index("Home frames") + 1] != "0":
+        raise RuntimeError("Measurements did not clear")
+    keys("19 23")
+    if read_page("resumed").find(".//node[@text='On']") is None:
+        raise RuntimeError("Recording did not resume")
+    keys("4 4 4")
+    check_focus()
+
+
 def benchmark(label, apk):
     out = Path("tv-results") / label
     out.mkdir(parents=True, exist_ok=True)
@@ -191,6 +233,8 @@ def benchmark(label, apk):
             raise RuntimeError("The first seeded Watch Next tile did not appear")
         exercise(out, "continue-row", "22 22 21 21")
         exercise(out, "continue-grid", "20 19 20 19")
+        if label == "candidate":
+            test_profiler(out)
     finally:
         (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
         (out / "crashes.txt").write_text(shell("logcat -b crash -d"))

@@ -26,7 +26,10 @@ internal object GlassLens {
     private val bentFrostBrush = ShaderBrush(bentFrost)
     private val light = RuntimeShader(EDGE_LIGHT_SHADER)
     private val lightBrush = ShaderBrush(light)
-    private val frosts = HashMap<Pair<ImageBitmap, IntSize>, BitmapShader>()
+    private val frosts = object : LinkedHashMap<Pair<ImageBitmap, IntSize>, BitmapShader>(MAX_FROSTS, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<ImageBitmap, IntSize>, BitmapShader>?) =
+            size > MAX_FROSTS
+    }
 
     // One bound texture and one set of uniforms on the shared shader. A
     // vertical scroll normally changes only the lens origin. Other glass
@@ -59,8 +62,7 @@ internal object GlassLens {
     }
 
     private fun texture(image: ImageBitmap, window: IntSize): BitmapShader {
-        // Keep only a handful of textures as artwork changes.
-        if (frosts.size >= MAX_FROSTS) frosts.keys.retainAll { it.first === image }
+        // A hit on a full cache must keep the other textures for the reverse fade.
         return frosts.getOrPut(image to window) {
             BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
                 filterMode = BitmapShader.FILTER_MODE_LINEAR

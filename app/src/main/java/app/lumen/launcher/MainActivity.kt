@@ -3,6 +3,7 @@ package app.lumen.launcher
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import app.lumen.core.apps.TopShelfRepository
@@ -29,9 +30,14 @@ class MainActivity : ComponentActivity() {
         // full screen, its opaque loading, wallpaper and stage layers cover
         // the window. Avoid another full-screen fill behind every frame.
         window.setBackgroundDrawable(null)
-        setContent { LumenApp(container, homePresses, controlCenterRequests) }
+        setContent { LumenApp(container, homePresses, controlCenterRequests, window) }
         // For the apps' own artwork on the stage. Android stops asking after the user declines twice.
         if (!container.topShelf.hasPermission) requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        (application as LumenApplication).container.profiler.onKey(event)
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onStart() {

@@ -222,3 +222,31 @@ screenshot table compares exact PNG files for the first grid row, deep scroll
 and both app returns. A difference calls for inspecting the artifact, since the
 emulator can also capture an animation before it settles. Home's live clock and
 provider content are excluded.
+
+## Performance on your TV
+
+Use Atrium normally, then open **Atrium Settings → System → Performance**.
+Recording starts automatically. The screen shows a snapshot, so reading it
+doesn't add frames to the report. For a fresh test, select **Clear measurements**
+twice, return Home, and use the remote as usual. A photo of that page is enough
+to share the results. **Record Home performance** turns collection on or off.
+
+- The last 1,800 valid Home frame reports stay in a fixed-size buffer on this TV.
+  Atrium checkpoints the buffer in private, non-backed-up storage when Home pauses
+  or you open Settings. Forced stops can lose the current session. Nothing is
+  uploaded. There are no app names, titles, raw key codes or absolute times.
+- **Over deadline** counts frames whose Android frame duration exceeded the app
+  deadline, falling back to one refresh on older TVs. **Missing frame reports**
+  counts callbacks Android skipped, which is separate from missed deadlines.
+- **P95** is the duration at or below which 95% of samples fell, rounded to the
+  nearest millisecond. Directional rows cover frames starting within half a
+  second of the latest directional press. Draw and GPU timings are separate
+  Android measurements. GPU timing requires Android 12 or later. A dash means
+  there were no valid samples.
+- **Remote to frame** estimates the interval from a D-pad event to completion
+  of the first frame with an intended vsync at or after dispatch. It excludes
+  repeats and waits over a second for a frame to start. A later key can replace
+  a pending sample. The frame may still be part of an earlier animation.
+- These timings measure work in Atrium's window. They cannot establish presented
+  FPS, panel latency or how long another app takes to start streaming. Use the
+  SurfaceFlinger check above for display timing.

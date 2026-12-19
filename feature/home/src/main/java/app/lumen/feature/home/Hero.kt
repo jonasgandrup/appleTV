@@ -289,19 +289,23 @@ internal fun Backdrop(
             // Isolate live backdrop draws from the display list for the rows.
             // No alpha, clipping or effect, so this needs no screen-sized texture.
             Modifier.fillMaxSize().graphicsLayer().drawBehind {
+                val frosted = frost.background
+                val blur = if (frosted == null) 0f else below.value
+                val stretched = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                // A backdrop fade finishing behind the grid cannot change
+                // the fully frosted image. Avoid subscribing to its clock.
+                if (blur == 1f && frosted != null) {
+                    drawImage(frosted, dstSize = stretched)
+                    return@drawBehind
+                }
                 val image = current
                 if (image == null) {
                     if (wallpaper !is Wallpaper.Image) drawRect(LumenColors.Background)
                     return@drawBehind
                 }
-                val frosted = frost.background
-                val blur = if (frosted == null) 0f else below.value
                 val mix = fade.value
                 val outgoing = if (mix < 1f) previous else null
-                val stretched = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                if (blur == 1f && frosted != null) {
-                    drawImage(frosted, dstSize = stretched)
-                } else if (mix == 1f && blur == 0f) {
+                if (mix == 1f && blur == 0f) {
                     drawImage(image, dstSize = stretched)
                 } else if (!image.hasAlpha && image.width == STAGE_BLUR_WIDTH && image.height == STAGE_BLUR_HEIGHT &&
                     (mix == 1f || outgoing?.hasAlpha == false)
