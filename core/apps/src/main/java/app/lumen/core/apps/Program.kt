@@ -4,7 +4,7 @@ import android.media.tv.TvContract.WatchNextPrograms
 import android.net.Uri
 
 internal data class Program(
-    val title: String?,
+    val title: String,
     /** Its landscape art, poster first, then thumbnail. Never empty. */
     val art: List<Uri>,
     val rank: Long,
@@ -19,9 +19,6 @@ internal data class Program(
     val contentId: String? = null,
     val episode: String? = null,
 ) {
-    /** Differs whenever anything drawn on this program's tile would. */
-    val key = "$title|$detail|$badge|$progress|$intentUri|$art|$place|$contentId"
-
     /**
      * Started, the next episode of something that was, or a new episode of a show the user had caught
      * up on. A program with no stated type counts only if it's been started.

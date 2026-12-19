@@ -59,6 +59,7 @@ class HomeViewModel(
     /** Moves when an app changes anything it publishes: when an app's own row may have changed. */
     val programChanges: StateFlow<Int> get() = topShelf.programChanges
     /** Whether those can be relied on alone; see [TopShelfRepository.trustsChanges]. */
+    val trustsWatchNext: Boolean get() = topShelf.trustsWatchNext
     val trustsProgramChanges: Boolean get() = topShelf.trustsChanges
     /** Whether programs can be read at all; a read without this found nothing and should be done again. */
     suspend fun canReadPrograms(): Boolean = withContext(Dispatchers.IO) { topShelf.hasPermission }

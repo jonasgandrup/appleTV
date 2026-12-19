@@ -88,3 +88,18 @@ class DockTimingTest(unittest.TestCase):
             latency = "16683333\n" + "".join(f"0 {i + 1} 0\n" for i in range(n))
             with self.assertRaises(ValueError):
                 display_gaps(0, latency)
+
+class ProgramNavigationTest(unittest.TestCase):
+    def test_reads_only_the_focused_program(self):
+        import xml.etree.ElementTree as ET
+        from tv_navigation import focused_sample
+
+        tree = ET.fromstring("""<hierarchy>
+            <node content-desc="Atrium sample 1"/>
+            <node focused="true"><node content-desc="Atrium sample 4, TV, 40 min left"/></node>
+        </hierarchy>""")
+        self.assertEqual(4, focused_sample(tree))
+        tree[1].set("focused", "false")
+        self.assertIsNone(focused_sample(tree))
+        tree[0].set("focused", "true")
+        self.assertEqual(1, focused_sample(tree))

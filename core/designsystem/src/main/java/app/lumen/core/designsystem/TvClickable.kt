@@ -15,7 +15,11 @@ import androidx.compose.ui.input.pointer.SuspendingPointerInputModifierNode
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.onClick as semanticsClick
+import androidx.compose.ui.semantics.onLongClick as semanticsLongClick
 
 /**
  * Makes an element focusable and selectable with the remote's center button.
@@ -54,9 +58,30 @@ private class TvClickableNode(
     var onLongClick: (() -> Unit)?,
     var onPressedChange: (Boolean) -> Unit,
     var onClick: () -> Unit,
-) : DelegatingNode(), KeyInputModifierNode, FocusEventModifierNode, CompositionLocalConsumerModifierNode {
-    private var pressed = false
-    private var longPressed = false
+) : DelegatingNode(), KeyInputModifierNode, FocusEventModifierNode, CompositionLocalConsumerModifierNode, SemanticsModifierNode {
+    private var pressedKey: Key? = null
+
+    override val shouldMergeDescendantSemantics get() = true
+
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        semanticsClick {
+            click()
+            true
+        }
+        if (onLongClick != null) semanticsLongClick { longClick() }
+    }
+
+    private fun release() {
+        if (pressedKey == null) return
+        pressedKey = null
+        onPressedChange(false)
+    }
+
+    override fun onReset() {
+        release()
+        focused = false
+    }
+
     /** Focus events also arrive when nothing changed, as when what's around this redraws, so only a real arrival clicks. */
     private var focused = false
 
@@ -92,23 +117,20 @@ private class TvClickableNode(
         return when (event.type) {
             KeyEventType.KeyDown -> {
                 val repeat = event.nativeKeyEvent.repeatCount
-                if (repeat == 0) {
-                    pressed = true
-                    longPressed = false
+                if (repeat == 0 && pressedKey == null) {
+                    pressedKey = event.key
                     onPressedChange(true)
-                } else if (pressed && !longPressed && onLongClick != null) {
-                    longPressed = true
-                    pressed = false
-                    onPressedChange(false)
+                } else if (repeat > 0 && pressedKey == event.key && onLongClick != null) {
+                    release()
                     longClick()
                 }
                 true
             }
             KeyEventType.KeyUp -> {
-                if (pressed) onPressedChange(false)
-                if (pressed && !longPressed) click()
-                pressed = false
-                longPressed = false
+                if (pressedKey == event.key) {
+                    release()
+                    if (!event.nativeKeyEvent.isCanceled) click()
+                }
                 true
             }
             else -> false
@@ -119,10 +141,7 @@ private class TvClickableNode(
         if (focusState.isFocused && !focused) sounds?.onFocusMoved()
         focused = focusState.isFocused
         // Its key-up will go elsewhere, so nothing else would release it.
-        if (!focusState.isFocused && pressed) {
-            pressed = false
-            onPressedChange(false)
-        }
+        if (!focused) release()
     }
 }
 

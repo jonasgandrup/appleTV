@@ -24,7 +24,7 @@ Keep a long title selected for a moment to read the rest. Atrium groups duplicat
 
 ![Continue Watching under the top row, with The Gorge selected](docs/images/continue-watching.jpg)
 
-Don't want something there? Hold **Select** on it to remove it. It comes back once you watch more of it or a new episode comes out, and the app's own list isn't changed.
+Don't want something there? Hold **Select** on it to remove it. It comes back once you watch more of it or a new episode comes out, and the app's own list isn't changed. Focus moves to the next program, or the previous one if you removed the last tile in the row.
 
 ![The menu for a program, with Remove from Continue Watching and Open Apple TV](docs/images/program-menu.jpg)
 

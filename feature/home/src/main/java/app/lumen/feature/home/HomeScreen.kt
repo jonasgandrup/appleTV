@@ -255,7 +255,8 @@ fun HomeScreen(
                         UpNextRow(
                             items = continueWatching,
                             heading = "Continue Watching",
-                            firstTile = ui.continueFirstTile,
+                            firstTile = ui.continueTile(0),
+                            tileFocus = ui::continueTile,
                             rowFocus = ui.continueRow,
                             onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
                             appName = { pkg -> state.appByPackage[pkg]?.label },

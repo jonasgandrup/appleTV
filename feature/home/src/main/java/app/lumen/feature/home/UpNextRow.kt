@@ -8,10 +8,12 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
@@ -73,6 +75,7 @@ internal fun UpNextRow(
     cacheRow: Boolean = false,
     canFocus: (() -> Boolean)? = null,
     rowFocus: FocusRequester? = null,
+    tileFocus: ((Int) -> FocusRequester)? = null,
 ) {
     Column(modifier) {
         LumenText(
@@ -104,12 +107,13 @@ internal fun UpNextRow(
             horizontalArrangement = Arrangement.spacedBy(LumenDimens.TileSpacing),
         ) {
             itemsIndexed(items) { index, item ->
+                val requester = if (index == 0) firstTile else tileFocus?.invoke(index)
                 UpNextTile(
                     item,
                     appName(item.packageName),
                     onOptions,
                     onItemFocused,
-                    (if (index == 0) Modifier.focusRequester(firstTile) else Modifier)
+                    (if (requester != null) Modifier.focusRequester(requester) else Modifier)
                         .then(if (canFocus == null) Modifier else Modifier.focusProperties { this.canFocus = canFocus() }),
                     tileWidth,
                     tileHeight,
@@ -142,6 +146,9 @@ private fun UpNextTile(
     val art = remember(item.thumbnail) { item.thumbnail.asImageBitmap() }
     val bounds = remember { TileBounds() }
     var focused by remember { mutableStateOf(false) }
+    // A provider can replace the focused slot without a new focus event.
+    // Keep the stage in sync with what Select will open.
+    if (focused) LaunchedEffect(item) { onFocused(item) }
     // Timed like a tile's own label, so the text arrives with the tile's growth.
     val labelAlpha by animateFloatAsState(if (focused) 1f else 0f, tween(220), label = "upNextLabel")
     // Keep the measured title while this item remains in the lazy row. Moving
@@ -149,7 +156,10 @@ private fun UpNextTile(
     var wasFocused by remember(item) { mutableStateOf(false) }
     Column(Modifier.width(width)) {
         AppTile(
-            label = item.title,
+            label = remember(item, appName) {
+                listOfNotNull(item.title, appName, item.detail).joinToString(", ")
+            },
+            playbackProgress = item.progress,
             art = art,
             onClick = {
                 val r = bounds.inWindow()
@@ -169,10 +179,7 @@ private fun UpNextTile(
             tileModifier = focusModifier
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) {
-                        wasFocused = true
-                        onFocused(item)
-                    }
+                    if (it.isFocused) wasFocused = true
                 }
                 .then(bounds.modifier),
         )
@@ -205,11 +212,26 @@ private fun UpNextTile(
                         iterations = 2, initialDelayMillis = 0, velocity = 34.dp,
                     ) else Modifier,
                 )
-                listOfNotNull(appName, item.detail).joinToString(" · ").ifEmpty { null }?.let {
-                    LumenText(it, LumenType.Caption, color = LumenColors.TextSecondary, maxLines = 1)
-                }
+                ProgramDetail(appName, item.detail, width)
             }
         }
+    }
+}
+
+/** Give episode and remaining time priority over an unusually long app name. */
+@Composable
+private fun ProgramDetail(appName: String?, detail: String?, width: Dp) {
+    if (appName == null || detail == null) {
+        val text = detail ?: appName ?: return
+        LumenText(text, LumenType.Caption, color = LumenColors.TextSecondary, maxLines = 1)
+        return
+    }
+    Row {
+        LumenText(appName, LumenType.Caption, Modifier.weight(1f, fill = false), LumenColors.TextSecondary, maxLines = 1)
+        LumenText(
+            " · $detail", LumenType.Caption, Modifier.widthIn(max = width * 0.8f),
+            color = LumenColors.TextSecondary, maxLines = 1,
+        )
     }
 }
 

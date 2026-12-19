@@ -159,18 +159,11 @@ internal fun rememberShelfArt(
                 art.value = app?.let(viewModel::cachedShelfArt)
                 if (app == null) return@collectLatest
                 delay(SHELF_ART_SETTLE_MS)
+                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                 if (art.value != null) ui.awaitIdleForRefresh()
                 // Taken before reading, so a change that lands during the read is read again.
                 val readAt = viewModel.programChanges.value
                 art.value = viewModel.shelfArt(app)
-                // A picture that wouldn't download is tried again a few times: the provider can't say when the network's back.
-                var retries = SHELF_ART_RETRIES
-                while (retries-- > 0 && viewModel.shelfArtIncomplete(app)) {
-                    delay(SHELF_ART_RETRY_MS)
-                    lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-                    ui.awaitIdleForRefresh()
-                    art.value = viewModel.refreshShelfArt(app)
-                }
                 val readable = viewModel.canReadPrograms()
                 readWhenTold(
                     lifecycle,
@@ -178,12 +171,13 @@ internal fun rememberShelfArt(
                     { viewModel.trustsProgramChanges },
                     SHELF_ART_RECHECK_MS,
                     readAt = if (readable) readAt else NOTHING_READ,
+                    incomplete = viewModel.shelfArtIncomplete(app),
                 ) {
                     ui.awaitIdleForRefresh()
                     // Until the provider's word can be relied on, any app's row may be out of date by now.
                     if (!viewModel.trustsProgramChanges) viewModel.expireShelfArt()
                     art.value = viewModel.refreshShelfArt(app)
-                    viewModel.canReadPrograms()
+                    viewModel.canReadPrograms() && !viewModel.shelfArtIncomplete(app)
                 }
             }
     }
@@ -191,8 +185,6 @@ internal fun rememberShelfArt(
 }
 
 private const val SHELF_ART_SETTLE_MS = 250L
-private const val SHELF_ART_RETRIES = 3
-private const val SHELF_ART_RETRY_MS = 10_000L
 private const val SHELF_ART_RECHECK_MS = 20_000L
 
 /**

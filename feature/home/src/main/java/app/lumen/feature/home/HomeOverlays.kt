@@ -202,8 +202,9 @@ internal fun HomeOverlays(
             anchor = options.bounds,
             onRemove = if (options.removable) {
                 {
+                    val index = viewModel.continueWatching.value.indexOf(options.item)
+                    if (index >= 0) ui.removedIndex = index
                     viewModel.removeProgram(options.item)
-                    ui.refocus = ui.continueFirstTile
                 }
             } else {
                 null

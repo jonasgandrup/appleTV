@@ -147,6 +147,39 @@ def settings_direction(grid):
     return "20" if y < ty else "19"
 
 
+def focused_sample(tree):
+    """Ignore visible neighbors and the copy of the program in the top shelf."""
+    focus = tree.find(".//node[@focused='true']")
+    if focus is not None:
+        for node in focus.iter():
+            match = re.search(r"Atrium sample (\d+)\b", node.get("content-desc", ""))
+            if match:
+                return int(match[1])
+    return None
+
+
+def test_removal(out):
+    """The third tile's successor should take focus instead of resetting the row."""
+    def snapshot(name):
+        check_focus()
+        shell("uiautomator dump /sdcard/atrium.xml")
+        xml = shell("cat /sdcard/atrium.xml")
+        (out / f"{name}.xml").write_text(xml)
+        return ET.fromstring(xml)
+
+    shell("input keyevent 22; sleep 0.6; input keyevent 22; sleep 1")
+    if focused_sample(snapshot("before-removal")) != 3:
+        raise RuntimeError("Could not focus the third Continue Watching tile")
+    shell("input keyevent --longpress 23; sleep 1")
+    menu = snapshot("remove-menu")
+    if menu.find(".//node[@text='Remove from Continue Watching']") is None:
+        raise RuntimeError("Holding Select did not open the program menu")
+    shell("input keyevent 23; sleep 2")
+    if focused_sample(snapshot("after-removal")) != 4:
+        raise RuntimeError("Removing sample 3 did not leave focus on sample 4")
+    (out / "after-removal.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+
 def test_profiler(out):
     """Use only the TV remote, after all timed samples have been saved."""
     def read_page(name):
@@ -258,6 +291,7 @@ def benchmark(label, apk):
         exercise(out, "continue-row", "22 22 21 21")
         exercise(out, "continue-grid", "20 19 20 19")
         if label == "candidate":
+            test_removal(out)
             test_profiler(out)
     finally:
         (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))

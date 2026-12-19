@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
+private const val ART_RETRY_MS = 10_000L
 private const val CONTINUE_RECHECK_MS = 20_000L
 /** Apps write several programs in one go: they're read once, after the last. */
 private const val CHANGE_SETTLE_MS = 1_000L
@@ -43,7 +44,7 @@ internal fun ContinueWatchingRefresh(
     val tvAppPackages = remember(allApps) { allApps.filter { it.isTvApp }.map { it.packageName } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(tvAppPackages, removedPrograms, ui) {
-        readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsProgramChanges }, CONTINUE_RECHECK_MS) {
+        readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsWatchNext }, CONTINUE_RECHECK_MS) {
             if (viewModel.continueWatching.value.isNotEmpty()) ui.awaitIdleForRefresh()
             viewModel.refreshContinueWatching(tvAppPackages)
         }
@@ -67,9 +68,11 @@ internal suspend fun readWhenTold(
     trusted: () -> Boolean,
     recheckMs: Long,
     readAt: Int = NOTHING_READ,
+    incomplete: Boolean = false,
     read: suspend () -> Boolean,
 ) {
-    var lastRead = readAt
+    var lastRead = if (incomplete) NOTHING_READ else readAt
+    var retryInitial = incomplete
     var away = false
     lifecycle.currentStateFlow
         .map { it.isAtLeast(Lifecycle.State.RESUMED) }
@@ -89,14 +92,20 @@ internal suspend fun readWhenTold(
             changes.collectLatest { count ->
                 val told = onScreen
                 onScreen = true
+                val retry = retryInitial && count == readAt && !returned
+                retryInitial = false
                 val due = lastRead == NOTHING_READ || count != lastRead || (!told && returned && !trusted())
                 if (!due) return@collectLatest
-                if (told) delay(CHANGE_SETTLE_MS)
-                if (read()) lastRead = count
-                // Not yet heard from, the provider may never say when an app publishes late, so look once more.
-                if (!told && !trusted()) {
+                // Keep retries inside collectLatest. A real update must never
+                // wait behind a failed poster's network backoff.
+                if (retry) delay(ART_RETRY_MS) else if (told) delay(CHANGE_SETTLE_MS)
+                val complete = read()
+                lastRead = if (complete) count else NOTHING_READ
+                // A failed cursor or download may recover without a provider notification.
+                // Retry once while visible. A new change or leaving Home cancels the wait.
+                if (!complete || (!told && !trusted())) {
                     delay(recheckMs)
-                    read()
+                    lastRead = if (read()) count else NOTHING_READ
                 }
             }
         }
@@ -124,13 +133,15 @@ internal fun HomeFocusEffects(
     LaunchedEffect(continueWatching.isEmpty()) {
         if (continueWatching.isEmpty() && ui.continueHasFocus) runCatching { ui.firstFocus.requestFocus() }
     }
-    LaunchedEffect(ui.refocus) {
-        val target = ui.refocus ?: return@LaunchedEffect
+    LaunchedEffect(ui.removedIndex, continueWatching) {
+        val removed = ui.removedIndex ?: return@LaunchedEffect
+        snapshotFlow { windowInfo.isWindowFocused }.first { it }
         withFrameNanos { }
-        withFrameNanos { }
-        // The row is gone if that was its last program, which leaves its requester unattached.
-        if (runCatching { target.requestFocus() }.isFailure) runCatching { ui.firstFocus.requestFocus() }
-        ui.refocus = null
+        val index = minOf(removed, continueWatching.lastIndex)
+        if (index < 0 || runCatching { ui.continueTile(index).requestFocus() }.isFailure) {
+            ui.returnToDock()
+        }
+        ui.removedIndex = null
     }
 
     val editor = ui.editor

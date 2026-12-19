@@ -47,7 +47,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     var dockHasFocus by mutableStateOf(false)
     var continueHasFocus by mutableStateOf(false)
     /** Where focus goes after a program leaves a row, since it was on that program's tile. */
-    var refocus by mutableStateOf<FocusRequester?>(null)
+    var removedIndex by mutableStateOf<Int?>(null)
     /** A tile that should take focus as soon as it exists: where an app just moved to, say. */
     var pendingFocus by mutableStateOf<String?>(null)
     /** Focus was asked for while the dock was scrolled away, so it goes there once the dock is back. */
@@ -58,7 +58,10 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
 
     val firstFocus = FocusRequester()
     val settingsFocus = FocusRequester()
-    val continueFirstTile = FocusRequester()
+    // Continue Watching keeps at most twelve slots. A removal keeps the
+    // next tile in reach, even when the start of the row is off screen.
+    private val programFocus = mutableMapOf<Int, FocusRequester>()
+    fun continueTile(index: Int) = programFocus.getOrPut(index) { FocusRequester() }
     val continueRow = FocusRequester()
     private val tileFocus = mutableMapOf<String, FocusRequester>()
 

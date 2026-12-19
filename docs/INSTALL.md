@@ -170,7 +170,10 @@ then enables listings and captures a separate launch screenshot. A test-only
 activity publishes six Watch Next entries with bundled art. The test verifies
 the focused title, moves along Continue Watching and exercises transitions
 between it and the grid. These samples are reported separately from the
-listings-off scenarios.
+listings-off scenarios. After timing, the candidate build also has to open
+the menu on the third program, remove it and leave focus on the fourth.
+The workflow saves XML snapshots before, during and after removal, plus
+`after-removal.png` for checking the caption and progress bar.
 
 Open the workflow run's summary for the timing table. The `tv-performance` artifact
 retains screenshots, raw `gfxinfo` data, memory statistics, crash logs and unit test
@@ -205,6 +208,22 @@ The first line measures intervals between frames presented on screen. The
 second reports Android's rendering deadlines and 95th percentile frame time.
 Run once to warm the rows before comparing steady performance. Keep the
 first pass separately to check how newly loaded artwork affects navigation.
+
+### Checking artwork refreshes
+
+A playback update should change the progress bar and caption without downloading
+the same poster again. The JVM tests in `ProgramTest` update and reverse a full
+twelve-item row, fail if the loader runs, and separately count how many distinct
+sets of artwork enter the decoder. They also check that a failed download cannot
+shift another program's image into the wrong slot.
+
+For a device check, open a program from Continue Watching, advance playback,
+then return Home after the app publishes the new position. Verify the elapsed
+bar, remaining time and title together. Repeat with the network disconnected
+to check cached artwork. Each compressed image is limited to 3 MiB. If the
+poster is unavailable or too large, Atrium tries the app's landscape thumbnail.
+A successful empty provider response clears that app's programs. A failed
+query keeps its previous entries until the next successful refresh.
 
 ### Frame pacing and compilation
 

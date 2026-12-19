@@ -25,8 +25,7 @@ internal fun decodeArt(bytes: ByteArray, width: Int, height: Int, upscale: Boole
     if (sourceW < minWidth || sourceH <= 0 || sourceW < sourceH) return null
 
     val aspect = width.toFloat() / height
-    var sample = 1
-    while (min(sourceW.toFloat(), sourceH * aspect) / (sample * 2) >= width) sample *= 2
+    val sample = artworkSample(sourceW, sourceH, width, height)
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
         ?: return null
     val s = decoded.width.toFloat() / sourceW

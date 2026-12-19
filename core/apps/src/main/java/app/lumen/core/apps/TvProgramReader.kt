@@ -10,15 +10,21 @@ import android.net.Uri
 internal class TvProgramReader(private val resolver: ContentResolver) {
     fun watchNext(packageName: String, limit: Int, removedPrograms: Map<String, String>): List<Program> =
         rows(WATCH_NEXT_URI, packageName, LAST_ENGAGEMENT, removedPrograms)
-            .orEmpty().map { it.second }.sortedByDescending { it.rank }.take(limit)
+            ?.map { it.second }?.sortedByDescending { it.rank }?.take(limit) ?: error("TV provider returned no cursor")
 
     fun previews(packageName: String, limit: Int): List<Program> =
         rows(PREVIEW_URI, packageName, WEIGHT, emptyMap())
-            .orEmpty().map { it.second }.sortedByDescending { it.rank }.take(limit)
+            ?.map { it.second }?.sortedByDescending { it.rank }?.take(limit) ?: error("TV provider returned no cursor")
 
-    fun continuing(packages: List<String>, limit: Int, removed: Map<String, String>): List<Pair<String, Program>> =
+    fun continuing(
+        packages: List<String>,
+        limit: Int,
+        removed: Map<String, String>,
+        onFailure: (String) -> List<Program>,
+    ): List<Pair<String, Program>> =
         continuingPrograms(packages, limit,
             readAll = { rows(WATCH_NEXT_URI, null, LAST_ENGAGEMENT, removed, packages.toHashSet()) },
+            onFailure = onFailure,
             readPackage = { watchNext(it, limit, removed) },
         )
 
@@ -57,10 +63,10 @@ internal class TvProgramReader(private val resolver: ContentResolver) {
                     val position = c.longOrZero(POSITION)
                     val duration = c.longOrZero(DURATION)
                     val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
-                    val title = c.stringOrNull(TITLE)
+                    val title = c.stringOrNull(TITLE)?.takeIf(String::isNotBlank) ?: continue
                     val season = c.stringOrNull(SEASON)
                     val number = c.stringOrNull(EPISODE)
-                    val name = c.stringOrNull(EPISODE_TITLE)?.takeUnless { it.trim().equals(title?.trim(), ignoreCase = true) }
+                    val name = c.stringOrNull(EPISODE_TITLE)?.takeUnless { it.trim().equals(title.trim(), ignoreCase = true) }
                     val episode = episodeLabel(season, number, name)
                     val type = if (isWatchNext) c.getColumnIndex(WATCH_NEXT_TYPE).takeIf { it >= 0 && !c.isNull(it) }?.let(c::getInt) else null
                     // An episode not yet started has no progress to show, so it says why it's here instead.

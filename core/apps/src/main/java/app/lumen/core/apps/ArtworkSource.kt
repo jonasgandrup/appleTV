@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.net.http.HttpResponseCache
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -30,24 +31,26 @@ internal class ArtworkSource(private val context: Context) {
             "http", "https" -> download(uri)
             // Content providers own permissions and freshness. Reopen their URIs
             // rather than making a persistent copy of access-controlled artwork.
-            else -> context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            else -> context.contentResolver.openInputStream(uri)?.use { it.readArtwork() }
         }
     } catch (_: IOException) {
         null
-    } catch (_: SecurityException) {
-        null
-    } catch (_: IllegalArgumentException) {
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: RuntimeException) {
+        // A remote content provider can throw when its package is updating.
+        Log.w(TAG, "Cannot read artwork from ${uri.scheme} provider", failure)
         null
     }
 
-    private fun download(uri: Uri): ByteArray {
+    private fun download(uri: Uri): ByteArray? {
         val disk = cache
         val connection = URL(uri.toString()).openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = NETWORK_TIMEOUT_MS
             connection.readTimeout = NETWORK_TIMEOUT_MS
             connection.useCaches = true
-            val bytes = connection.inputStream.buffered().use { it.readBytes() }
+            val bytes = connection.inputStream.use { it.readArtwork() } ?: return null
             if (!reportedHit.get() && disk != null && disk.hitCount > 0 && reportedHit.compareAndSet(false, true)) {
                 Log.d(TAG, "First cache hit after ${disk.networkCount} network requests")
             }

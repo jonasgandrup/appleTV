@@ -11,11 +11,12 @@ internal fun continuingPrograms(
     limit: Int,
     readAll: () -> List<Pair<String, Program>>?,
     readPackage: (String) -> List<Program>,
+    onFailure: (String) -> List<Program> = { emptyList() },
 ): List<Pair<String, Program>> {
     if (packages.isEmpty()) return emptyList()
     val grouped = providerRead(readAll)?.groupBy({ it.first }, { it.second })
     return packages.flatMap { name ->
-        val programs = if (grouped == null) providerRead { readPackage(name) }.orEmpty()
+        val programs = if (grouped == null) providerRead { readPackage(name) } ?: onFailure(name)
         else grouped[name].orEmpty().sortedByDescending { it.rank }.take(limit)
         programs.filter { it.isContinuing }.map { name to it }
     }.sortedByDescending { it.second.rank }
@@ -36,12 +37,12 @@ internal fun uniquePrograms(rows: List<Pair<String, Program>>, removed: Map<Stri
     val result = mutableListOf<Pair<String, Program>>()
     val seen = mutableMapOf<Triple<String, String, String?>, Int>()
     for ((owner, item) in rows.sortedByDescending { it.second.rank }) {
-        val title = item.title?.trim()?.lowercase()?.replace(spaces, " ")
+        val title = item.title.trim().lowercase().replace(spaces, " ")
         val identity = when {
             !item.isContinuing -> null
             item.contentId != null -> "id:" + item.contentId
-            !title.isNullOrEmpty() && item.episode != null -> "show:$title"
-            !title.isNullOrEmpty() && item.intentUri != null -> "link:$title|" + item.intentUri
+            title.isNotEmpty() && item.episode != null -> "show:$title"
+            title.isNotEmpty() && item.intentUri != null -> "link:$title|" + item.intentUri
             else -> null
         }
         val index = identity?.let { seen.putIfAbsent(Triple(owner, it, item.episode?.lowercase()), result.size) }

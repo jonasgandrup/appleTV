@@ -46,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -173,6 +175,7 @@ fun AppTile(
     badge: String? = null,
     /** Disable when the parent caches the entire strip, to avoid keeping two copies. */
     cacheArtwork: Boolean = true,
+    playbackProgress: Float? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
@@ -317,6 +320,7 @@ fun AppTile(
                         val rim = glassRimBrush(size)
                         onDrawBehind {
                             drawRoundRect(image, cornerRadius = corner)
+                            playbackProgress?.let { drawPlaybackProgress(it) }
                             drawGlassRim(LumenDimens.TileCorner, 0.2f, rim)
                         }
                     },
@@ -342,6 +346,19 @@ fun AppTile(
             )
         }
     }
+}
+
+/** Draw once in the cached poster layer. A changed position needs no new bitmap. */
+private fun DrawScope.drawPlaybackProgress(progress: Float) {
+    val inset = size.width * BADGE_INSET
+    val height = size.height * 0.024f
+    val width = size.width - 2 * inset
+    val track = Offset(inset, size.height - inset - height)
+    val radius = CornerRadius(height / 2)
+    // A dark edge keeps a white track legible against bright scenes.
+    drawRoundRect(Color(0x59000000), track - Offset(1f, 1f), Size(width + 2, height + 2), CornerRadius(height))
+    drawRoundRect(Color(0x66FFFFFF), track, Size(width, height), radius)
+    drawRoundRect(Color.White, track, Size(width * progress.coerceIn(0.04f, 1f), height), radius)
 }
 
 internal data class TileCrop(val scale: Float, val left: Float, val top: Float)

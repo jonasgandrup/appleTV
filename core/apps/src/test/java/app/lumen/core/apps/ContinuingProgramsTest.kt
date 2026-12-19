@@ -47,11 +47,30 @@ class ContinuingProgramsTest {
         )
         val apps = listOf("a", "b")
         val bulk = continuingPrograms(apps, 2, { rows }, { error("unexpected fallback") })
-        val fallback = continuingPrograms(apps, 2, { throw SecurityException() }) { pkg ->
+        val fallback = continuingPrograms(apps, 2, { throw SecurityException() }, readPackage = { pkg ->
             rows.filter { it.first == pkg }.map { it.second }.sortedByDescending { it.rank }.take(2)
-        }
+        })
         assertEquals(listOf(rows[5], rows[3], rows[0]), bulk)
         assertEquals(bulk, fallback)
+    }
+
+    @Test fun failedQueriesKeepOnlyTheAffectedAppsLastPrograms() {
+        val result = continuingPrograms(
+            listOf("missing", "empty", "fresh"), 8,
+            readAll = { null },
+            readPackage = { name ->
+                when (name) {
+                    "missing" -> error("no cursor")
+                    "empty" -> emptyList()
+                    else -> listOf(item(10))
+                }
+            },
+            onFailure = { name ->
+                assertEquals("missing", name)
+                listOf(item(5))
+            },
+        )
+        assertEquals(listOf("fresh" to item(10), "missing" to item(5)), result)
     }
 
     @Test(expected = CancellationException::class)
