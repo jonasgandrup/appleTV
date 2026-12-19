@@ -53,3 +53,22 @@ class PresentationTest(unittest.TestCase):
             lines = compare_screens(results)
             self.assertIn("| grid | Review artifact |", lines)
             self.assertIn("| return-0 | Yes |", lines)
+
+
+class SettingsNavigationTest(unittest.TestCase):
+    def test_short_final_row_stops_at_settings(self):
+        import xml.etree.ElementTree as ET
+        from tv_navigation import settings_direction
+
+        def move(x, y, selected=False):
+            grid = ET.Element("hierarchy")
+            focus = ET.SubElement(grid, "node", focused="true", bounds=f"[{x},{y}][{x+260},{y+156}]")
+            ET.SubElement(focus if selected else grid, "node", {
+                "content-desc": "Settings", "bounds": "[380,752][640,908]"
+            })
+            return settings_direction(grid)
+
+        self.assertEqual("22", move(80, 752))
+        self.assertEqual("21", move(1580, 496))
+        self.assertEqual("20", move(380, 496))
+        self.assertIsNone(move(380, 752, True))

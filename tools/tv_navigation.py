@@ -127,6 +127,26 @@ def test_app_switch(out):
     check_focus()
 
 
+def settings_direction(grid):
+    """Align columns before descending into a partially filled final row."""
+    focus = grid.find(".//node[@focused='true']")
+    target = grid.find(".//node[@content-desc='Settings']")
+    if focus is None or target is None:
+        raise RuntimeError("Missing Settings or grid focus")
+    if target in focus.iter():
+        return None
+
+    def center(node):
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        return (x1 + x2) // 2, (y1 + y2) // 2
+
+    x, y = center(focus)
+    tx, ty = center(target)
+    if abs(tx - x) > 10:
+        return "22" if x < tx else "21"
+    return "20" if y < ty else "19"
+
+
 def test_profiler(out):
     """Use only the TV remote, after all timed samples have been saved."""
     def read_page(name):
@@ -139,11 +159,15 @@ def test_profiler(out):
     def keys(sequence):
         shell(f"for key in {sequence}; do input keyevent $key; sleep 0.4; done; sleep 1")
 
-    # From the first Continue tile, go to the last row, then the right edge.
-    keys("20 20 20 20 20 20 20 22 22 22 22 22")
-    grid = read_page("settings-tile")
-    focus = grid.find(".//node[@focused='true']")
-    if focus is None or not any(n.get("content-desc") == "Settings" for n in focus.iter()):
+    # Right at the end of a short row can jump diagonally up to a
+    # different app. Verify focus after each move before sending Select.
+    keys("20 20 20 20 20 20 20")
+    for step in range(8):
+        direction = settings_direction(read_page(f"settings-tile-{step}"))
+        if direction is None:
+            break
+        keys(direction)
+    else:
         raise RuntimeError("Could not reach the Settings tile")
     keys("23")
     keys("20 20 20 20 23")
