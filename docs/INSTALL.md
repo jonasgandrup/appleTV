@@ -170,7 +170,15 @@ then enables listings and captures a separate launch screenshot. A test-only
 activity publishes six Watch Next entries with bundled art. The test verifies
 the focused title, moves along Continue Watching and exercises transitions
 between it and the grid. These samples are reported separately from the
-listings-off scenarios. After timing, the candidate build also has to open
+listings-off scenarios. The test provider then advances all six playback
+positions by one minute and resets them. Both builds must show 54 and then 55
+minutes remaining on the first tile. Check `artwork.log` for actual requests
+for posters after the initial load. The JPEG is bundled locally and each
+program has its own stable URI. These counts measure provider reads, not
+network speed. The separate `refresh.perfetto-trace` measures CPU during both
+updates, including unrelated launcher work over the same ten seconds.
+
+After timing, the candidate build also has to open
 the menu on the third program, remove it and leave focus on the fourth.
 The workflow saves XML snapshots before, during and after removal, plus
 `after-removal.png` for checking the caption and progress bar.
@@ -232,7 +240,11 @@ The release includes Atrium-specific Android Runtime baseline profile rules in
 rendering code during idle optimization. CI explicitly installs each build's
 profile and runs `speed-profile` compilation on the emulator before testing.
 
-The **Display pacing** table uses the separate rapid-navigation Perfetto trace.
+The **Display pacing** table uses three separate rapid-navigation Perfetto
+traces per build. Each starts at the left of the dock. The comparison uses the
+median of the three results for each metric, giving each trace equal weight.
+Inspect individual traces for outliers, especially pauses around the clock
+changing. Only compare builds from the same runner.
 It joins Atrium surface frames to the display frames that presented them, excludes
 the initial one-second wait and counts each presentation once. FPS is the number
 of intervals divided by elapsed time, including stalls between the first and last

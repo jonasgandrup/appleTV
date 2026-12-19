@@ -28,7 +28,7 @@ def build_tiles(directory, count=COUNT):
     source = Path(__file__).with_name("SeedActivity.java")
     subprocess.run(["javac", "--release", "8", "-classpath", platform, "-d", directory, source], check=True)
     subprocess.run([tools / "d8", "--min-api", "26", "--lib", platform, "--output", directory,
-                    directory / "test/atrium/tile00/SeedActivity.class"], check=True)
+                    *sorted((directory / "test/atrium/tile00").glob("SeedActivity*.class"))], check=True)
     shutil.copyfile(source.parents[1] / "docs/images/home.jpg", raw / "poster.jpg")
     for index in range(count):
         package = f"{PREFIX}{index:02}"
@@ -40,7 +40,9 @@ def build_tiles(directory, count=COUNT):
         </shape>""")
         subprocess.run([tools / "aapt2", "compile", "--dir", drawable.parent,
                         "-o", resources], check=True)
-        seed = '<activity android:name=".SeedActivity" android:exported="true"/>' if index == 0 else ""
+        seed = f"""<activity android:name=".SeedActivity" android:exported="true"/>
+                <provider android:name=".SeedActivity$Posters" android:authorities="{package}.posters"
+                    android:exported="true"/>""" if index == 0 else ""
         manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
             package="{package}" android:versionCode="1">
             <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
@@ -58,7 +60,7 @@ def build_tiles(directory, count=COUNT):
             </application>
         </manifest>""")
         apk = directory / f"{package}.apk"
-        subprocess.run([tools / "aapt2", "link", "-I", platform, "--manifest", manifest,
+        subprocess.run([tools / "aapt2", "link", "-0", "jpg", "-I", platform, "--manifest", manifest,
                         "-o", apk, resources], check=True)
         if index == 0:
             with ZipFile(apk, "a") as archive:

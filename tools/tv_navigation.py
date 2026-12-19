@@ -72,7 +72,7 @@ def exercise(out, name, keys):
         print(line, file=summary)
 
 
-def trace_navigation(out):
+def trace_navigation(out, name="navigation"):
     """Trace separately so Perfetto overhead stays out of the timing samples."""
     remote = "/data/misc/perfetto-traces/atrium.perfetto-trace"
     config = """
@@ -97,7 +97,7 @@ def trace_navigation(out):
           "trace=$!; sleep 1; "
           "for key in 22 22 22 21 21 21 20 20 20 20 19 19 19 19; "
           "do input keyevent $key; sleep 0.22; done; wait $trace")
-    adb("pull", remote, str(out / "navigation.perfetto-trace"))
+    adb("pull", remote, str(out / f"{name}.perfetto-trace"))
     check_focus()
 
 
@@ -180,6 +180,55 @@ def test_removal(out):
     (out / "after-removal.png").write_bytes(adb("exec-out", "screencap", "-p"))
 
 
+def poster_reads(log, marker):
+    before, found, updates = log.rpartition(marker)
+    if not found or "Poster read" not in before:
+        raise RuntimeError("Missing poster read calibration or start marker")
+    if "Updated advance rows=6" not in updates or "Updated reset rows=6" not in updates:
+        raise RuntimeError("Both updates must affect six programs")
+    return updates.count("Poster read")
+
+
+def test_playback_updates(out):
+    """Update all six positions twice without changing poster URLs or leaving Home."""
+    marker = f"start-{out.name}"
+    shell(f"log -p i -t AtriumFixture {marker}")
+    provider = f"content://{PREFIX}00.posters"
+    remote = "/data/misc/perfetto-traces/refresh.perfetto-trace"
+    config = """
+    buffers { size_kb: 16384 fill_policy: RING_BUFFER }
+    duration_ms: 10000
+    data_sources { config { name: "linux.process_stats" process_stats_config { scan_all_processes_on_start: true } } }
+    data_sources { config { name: "linux.ftrace" ftrace_config { ftrace_events: "sched/sched_switch" } } }
+    """
+    update = f"content call --uri {provider} --method progress --arg"
+    output = shell(f"echo '{config}' | perfetto --txt -c - -o {remote} & "
+                   f"trace=$!; sleep 1; {update} advance; sleep 3; "
+                   "uiautomator dump /sdcard/advance.xml; "
+                   f"{update} reset; wait $trace")
+    print(output)
+    adb("pull", remote, str(out / "refresh.perfetto-trace"))
+    check_focus()
+    shell("uiautomator dump /sdcard/reset.xml")
+    for action, minutes in [("advance", 54), ("reset", 55)]:
+        tree = shell(f"cat /sdcard/{action}.xml")
+        (out / f"{action}.xml").write_text(tree)
+        if f"{minutes} min left" not in tree:
+            raise RuntimeError(f"Focused program did not update after {action}")
+    log = shell("logcat -d -s AtriumFixture:I")
+    (out / "artwork.log").write_text(log)
+    reads = poster_reads(log, marker)
+    line = f"Poster opens after two six-program progress updates on {out.name}: {reads}"
+    print(line)
+    with (out / "summary.md").open("a") as summary:
+        print("\n" + line, file=summary)
+
+
+def recording_state(tree):
+    labels = [node.get("text") for node in tree.iter() if node.get("text")]
+    return labels[labels.index("Record Home performance") + 1]
+
+
 def test_profiler(out):
     """Use only the TV remote, after all timed samples have been saved."""
     def read_page(name):
@@ -211,15 +260,19 @@ def test_profiler(out):
     for field in ("Home frames", "Remote samples"):
         if field not in labels or not int(labels[labels.index(field) + 1]):
             raise RuntimeError(f"No profiler data for {field}")
-    keys("23")
-    if read_page("paused").find(".//node[@text='Off']") is None:
+    # Performance Mode is the first row. Match the recorder's own value,
+    # since checking for any "Off" also matches an unrelated switch.
+    if recording_state(page) != "On":
+        raise RuntimeError("Recording was not enabled at launch")
+    keys("20 23")
+    if recording_state(read_page("paused")) != "Off":
         raise RuntimeError("Recording did not pause")
     keys("20 23 23")
     cleared = [n.get("text") for n in read_page("cleared").iter() if n.get("text")]
     if cleared[cleared.index("Home frames") + 1] != "0":
         raise RuntimeError("Measurements did not clear")
     keys("19 23")
-    if read_page("resumed").find(".//node[@text='On']") is None:
+    if recording_state(read_page("resumed")) != "On":
         raise RuntimeError("Recording did not resume")
     keys("4 4 4")
     check_focus()
@@ -271,7 +324,11 @@ def benchmark(label, apk):
             exercise(out, f"return-dock-{run}", "4")
         exercise(out, "left-edge", "21 21 21")
         test_app_switch(out)
-        trace_navigation(out)
+        for run in (1, 2, 3):
+            # Return to the top and the left edge before each trace, even
+            # when the last upward press landed on another grid column.
+            shell("input keyevent 4; sleep 1; input keyevent 21 21 21 21 21; sleep 1")
+            trace_navigation(out, "navigation" if run == 1 else f"navigation-{run}")
         (out / "memory.txt").write_text(shell(f"dumpsys meminfo {APP}"))
         shell(f"am force-stop {APP}")
         shell(f"pm clear-permission-flags {APP} {LISTINGS} user-fixed")
@@ -290,6 +347,7 @@ def benchmark(label, apk):
             raise RuntimeError("The first seeded Watch Next tile did not appear")
         exercise(out, "continue-row", "22 22 21 21")
         exercise(out, "continue-grid", "20 19 20 19")
+        test_playback_updates(out)
         if label == "candidate":
             test_removal(out)
             test_profiler(out)
@@ -312,9 +370,15 @@ def main():
     print(shell("logcat -d -s AtriumFixture:I"))
     comparison = Path("comparison") / APK
     if comparison.exists():
-        benchmark("base", comparison)
-        adb("uninstall", APP)
-    benchmark("candidate", APK)
+        try:
+            benchmark("base", comparison)
+        finally:
+            # Save candidate measurements even if a base-only assertion fails.
+            # Any failure in the base still fails the job.
+            adb("uninstall", APP)
+            benchmark("candidate", APK)
+    else:
+        benchmark("candidate", APK)
 
 
 if __name__ == "__main__":

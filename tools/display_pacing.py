@@ -1,5 +1,6 @@
 """Measure Atrium frames presented by SurfaceFlinger during the continuous D-pad trace."""
 import csv
+from collections import defaultdict
 import os
 from pathlib import Path
 import statistics
@@ -48,6 +49,35 @@ def cpu_cost(processor, trace, start, end, intervals):
     return cost["ui"], cost["renderer"]
 
 
+def refresh_cpu(processor, trace):
+    """Include the IO and decode workers in the two-update trace."""
+    query = """
+    SELECT sum(sched.dur) AS running_ns,
+           sum(CASE WHEN thread.name GLOB 'DefaultDispatch*' THEN sched.dur ELSE 0 END) AS workers_ns
+    FROM sched JOIN thread USING (utid) JOIN process USING (upid)
+    WHERE process.name = 'app.lumen.launcher' AND sched.dur > 0
+    """
+    data = subprocess.check_output(
+        [processor, "query", "--format", "csv", trace, query], text=True, timeout=60
+    )
+    row = next(csv.DictReader(data.splitlines()))
+    return int(row["running_ns"]) / 1e6, int(row["workers_ns"]) / 1e6
+
+
+def compare_trials(trials):
+    """Give each run equal weight, even if a faster run produced more frames."""
+    if not trials.get("base") or len(trials["base"]) != len(trials.get("candidate", [])):
+        return []
+    lines = ["", "### Median across navigation traces", "",
+             "Change is relative to base. Lower times and higher FPS are better.", "",
+             "| Metric | Base | Candidate | Change |", "|---|---:|---:|---:|"]
+    for i, label in enumerate(["FPS", "Median gap (ms)", "p95 gap (ms)", "UI (ms)", "RenderThread (ms)"]):
+        base, candidate = [statistics.median(t[i] for t in trials[key]) for key in ("base", "candidate")]
+        change = f"{(candidate / base - 1) * 100:+.1f}%" if base else "n/a"
+        lines.append(f"| {label} | {base:.2f} | {candidate:.2f} | {change} |")
+    return lines
+
+
 def compare_screens(results):
     # Exclude Home's clock and any live recommendations from exact PNG checks.
     if not (results / "base").is_dir():
@@ -75,20 +105,34 @@ def main(processor):
            "Average scheduled time in milliseconds over the same window. "
            "Threads can overlap. Renderer time includes the emulator graphics driver.", "",
            "| Build | UI thread | RenderThread |", "|---|---:|---:|"]
-    traces = sorted(results.glob("*/navigation.perfetto-trace"))
+    trials = defaultdict(list)
+    traces = sorted(results.glob("*/navigation*.perfetto-trace"), key=lambda t: (t.parent, len(t.name), t.name))
     if not traces:
         raise ValueError("Missing navigation trace")
     for trace in traces:
         data = subprocess.check_output(
             [processor, "query", "--format", "csv", trace, QUERY], text=True, timeout=60
         )
-        (trace.parent / "presented.csv").write_text(data)
+        suffix = trace.stem.removeprefix("navigation")
+        label = trace.parent.name + (suffix or "-1")
+        (trace.parent / f"presented{suffix}.csv").write_text(data)
         values = [int(row["presented_ns"]) for row in csv.DictReader(data.splitlines())]
         count, fps, median, p95, worst = pacing(values)
-        lines.append(f"| {trace.parent.name} | {count} | {fps:.1f} | {median:.1f} | {p95:.1f} | {worst:.1f} |")
+        lines.append(f"| {label} | {count} | {fps:.1f} | {median:.1f} | {p95:.1f} | {worst:.1f} |")
         ui, renderer = cpu_cost(processor, trace, values[0], values[-1], count)
-        cpu.append(f"| {trace.parent.name} | {ui:.2f} | {renderer:.2f} |")
+        cpu.append(f"| {label} | {ui:.2f} | {renderer:.2f} |")
+        trials[trace.parent.name].append((fps, median, p95, ui, renderer))
     lines.extend(cpu)
+    lines.extend(compare_trials(trials))
+    updates = sorted(results.glob("*/refresh.perfetto-trace"))
+    if updates:
+        lines.extend(["", "### Playback updates", "",
+                      "Scheduled launcher CPU in the 10 s trace, including unrelated work. "
+                      "DefaultDispatcher runs the provider reads and decoding.", "",
+                      "| Build | All threads (ms) | DefaultDispatcher (ms) |", "|---|---:|---:|"])
+    for trace in updates:
+        total, workers = refresh_cpu(processor, trace)
+        lines.append(f"| {trace.parent.name} | {total:.1f} | {workers:.1f} |")
     lines.extend(compare_screens(results))
     summary = "\n".join(lines) + "\n"
     print(summary)

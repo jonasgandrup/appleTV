@@ -33,6 +33,15 @@ Flags,IntendedVsync,FrameCompleted,
 
 
 class PresentationTest(unittest.TestCase):
+    def test_trial_medians_include_slow_runs_and_preserve_change_direction(self):
+        from display_pacing import compare_trials
+        base = [(20, 50, 60, 2, 30)] * 3
+        candidate = [(22, 45, 54, 2, 27), (10, 100, 120, 4, 60), (25, 40, 50, 1, 25)]
+        lines = compare_trials({"base": base, "candidate": candidate})
+        self.assertIn("| FPS | 20.00 | 22.00 | +10.0% |", lines)
+        self.assertIn("| p95 gap (ms) | 60.00 | 54.00 | -10.0% |", lines)
+        self.assertEqual([], compare_trials({"base": base, "candidate": candidate[:1]}))
+
     def test_long_stalls_are_included_in_rate_and_worst_gap(self):
         from display_pacing import pacing
         count, fps, median, _, worst = pacing([0, 20_000_000, 40_000_000, 500_000_000])
@@ -90,6 +99,15 @@ class DockTimingTest(unittest.TestCase):
                 display_gaps(0, latency)
 
 class ProgramNavigationTest(unittest.TestCase):
+    def test_poster_counts_require_real_updates_and_a_working_probe(self):
+        from tv_navigation import poster_reads
+        log = "Poster read 1\nstart-base\nUpdated advance rows=6\nUpdated reset rows=6\n"
+        self.assertEqual(0, poster_reads(log, "start-base"))
+        self.assertEqual(2, poster_reads(log + "Poster read 1\nPoster read 2", "start-base"))
+        for bad in (log[14:], log.replace("rows=6", "rows=0"), log.replace("start-base", "old")):
+            with self.assertRaises(RuntimeError):
+                poster_reads(bad, "start-base")
+
     def test_reads_only_the_focused_program(self):
         import xml.etree.ElementTree as ET
         from tv_navigation import focused_sample
@@ -103,3 +121,15 @@ class ProgramNavigationTest(unittest.TestCase):
         self.assertIsNone(focused_sample(tree))
         tree[0].set("focused", "true")
         self.assertEqual(1, focused_sample(tree))
+
+
+class ProfilerTest(unittest.TestCase):
+    def test_recording_is_independent_of_performance_mode(self):
+        import xml.etree.ElementTree as ET
+        from tv_navigation import recording_state
+
+        for mode, recorder in [("Off", "On"), ("On", "Off"), ("Off", "Off")]:
+            tree = ET.Element("hierarchy")
+            for label in ["Performance Mode", mode, "Record Home performance", recorder]:
+                ET.SubElement(tree, "node", text=label)
+            self.assertEqual(recorder, recording_state(tree))
