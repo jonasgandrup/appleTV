@@ -1,5 +1,8 @@
 package app.lumen.core.designsystem
 
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
 import android.text.format.DateFormat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -42,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,6 +53,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -58,6 +64,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -257,17 +267,12 @@ fun AppTile(
                         else -> 24.dp.toPx() * focusAlpha
                     }
                     this.shape = shape
-                    clip = true
-                    // Cache the finished artwork and rim while the tile is moving with
-                    // its row. Keep the live vector details when focus enlarges it.
-                    compositingStrategy = if (cacheArtwork && focusAlpha == 0f && !lifted) {
-                        CompositingStrategy.Offscreen
-                    } else CompositingStrategy.Auto
                 }
                 .drawWithCache {
                     // Moving focus only changes intensity. Rebuild the gradients
                     // when the tile changes size or a nudge moves its highlight.
                     val shift = nudge?.value ?: Offset.Zero
+                    val corner = CornerRadius(LumenDimens.TileCorner.toPx())
                     val rim = glassRimBrush(size)
                     val light = Brush.radialGradient(
                         listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
@@ -280,17 +285,41 @@ fun AppTile(
                     onDrawWithContent {
                         drawContent()
                         val intensity = focus.value.coerceIn(0f, 1f)
-                        if (intensity > 0f) drawRect(light, alpha = intensity)
-                        drawGlassRim(LumenDimens.TileCorner, 0.2f + 0.7f * intensity, rim)
+                        if (intensity > 0f) {
+                            drawRoundRect(light, cornerRadius = corner, alpha = intensity)
+                            drawGlassRim(LumenDimens.TileCorner, 0.7f * intensity, rim)
+                        }
                     }
                 },
         ) {
-            Image(
-                bitmap = art,
-                contentDescription = label,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.High,
+            // Keep the poster and resting rim cached through focus changes.
+            // Sample the crop through the rounded rectangle in one draw so
+            // moving a cached tile needs no additional clip. The outer layer
+            // owns the moving highlight, shadow and scale.
+            Spacer(
+                Modifier.fillMaxSize()
+                    .semantics {
+                        contentDescription = label
+                        role = Role.Image
+                    }
+                    .graphicsLayer {
+                        compositingStrategy = if (cacheArtwork) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                    }
+                    .drawWithCache {
+                        val crop = tileCrop(art.width, art.height, size.width, size.height)
+                        val shader = BitmapShader(art.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                        shader.setLocalMatrix(Matrix().apply {
+                            setScale(crop.scale, crop.scale)
+                            postTranslate(crop.left, crop.top)
+                        })
+                        val image = ShaderBrush(shader)
+                        val corner = CornerRadius(LumenDimens.TileCorner.toPx())
+                        val rim = glassRimBrush(size)
+                        onDrawBehind {
+                            drawRoundRect(image, cornerRadius = corner)
+                            drawGlassRim(LumenDimens.TileCorner, 0.2f, rim)
+                        }
+                    },
             )
             // Inside the tile's layer, so it grows with focus as if it were part of the art.
             badge?.let {
@@ -313,6 +342,14 @@ fun AppTile(
             )
         }
     }
+}
+
+internal data class TileCrop(val scale: Float, val left: Float, val top: Float)
+
+/** Same center crop as the original Image, including non-16:9 provider artwork. */
+internal fun tileCrop(width: Int, height: Int, targetWidth: Float, targetHeight: Float): TileCrop {
+    val scale = maxOf(targetWidth / width, targetHeight / height)
+    return TileCrop(scale, (targetWidth - width * scale) / 2f, (targetHeight - height * scale) / 2f)
 }
 
 /** A short label on a tile's art, in a dark capsule that stays readable on bright and dark art alike. */
