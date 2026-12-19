@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lumen.core.apps.UpNextItem
@@ -187,15 +189,22 @@ private fun UpNextTile(
             if (wasFocused || focused) {
                 // Keep the measured, ellipsized caption through quick moves. Only a settled
                 // tile installs the marquee, which scrolls only when the text overflows.
-                var reveal by remember(item.title, focused) { mutableStateOf(false) }
-                if (focused) LaunchedEffect(item.title) {
-                    delay(950)
+                var clipped by remember(item.title, width) { mutableStateOf(false) }
+                var reveal by remember(item.title, width, focused) { mutableStateOf(false) }
+                if (focused && clipped) LaunchedEffect(item.title, width) {
+                    delay(1100)
                     reveal = true
                 }
-                val titleModifier = if (reveal) Modifier.basicMarquee(
-                    iterations = 2, initialDelayMillis = 0, velocity = 34.dp,
-                ) else Modifier
-                LumenText(item.title, LumenType.Body, modifier = titleModifier, maxLines = 1)
+                BasicText(
+                    text = item.title,
+                    style = LumenType.Body.copy(color = LumenColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!reveal) clipped = it.isLineEllipsized(0) },
+                    modifier = if (reveal) Modifier.basicMarquee(
+                        iterations = 2, initialDelayMillis = 0, velocity = 34.dp,
+                    ) else Modifier,
+                )
                 listOfNotNull(appName, item.detail).joinToString(" · ").ifEmpty { null }?.let {
                     LumenText(it, LumenType.Caption, color = LumenColors.TextSecondary, maxLines = 1)
                 }
