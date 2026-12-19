@@ -158,6 +158,9 @@ The **Android TV performance** GitHub Actions workflow runs the JVM and Python t
 builds the R8 release APK and opens it on a fresh Android TV 14 emulator at 1080p.
 Both releases and the 26 test packages build in parallel. Only preparation is
 parallel. Navigation always runs sequentially on one emulator.
+Draft updates compare against the previous push so an experiment measures just
+that change. New, reopened and ready-for-review pull requests compare against
+the target branch. Both build summaries record the exact revisions.
 On pull requests both builds run on the same emulator with a clean install
 for each. Odd workflow run numbers start with the base and even numbers start
 with the candidate. Check the order in the job summary. Comparing both orders
@@ -170,10 +173,14 @@ behavior and excludes streaming startup. The separate Perfetto recording include
 SurfaceFlinger FrameTimeline events for inspecting presentation timing.
 It checks that Atrium keeps window focus and records animation frames. TV listings stay off during
 timing so recommendations arriving mid-run cannot skew the comparison. The script
-then enables listings and captures a separate launch screenshot. A test-only
+then grants listings, force-stops the process for five cold launches and captures
+a separate launch screenshot. Android disk caches stay warm. The report excludes
+permission dialogs and any non-cold launches. First display and the app's
+fully-drawn signal after initial focus are separate metrics. The latter depends
+on Android logging the signal. Each requires at least three valid samples. A test-only
 activity publishes six Watch Next entries with bundled art. The test verifies
 the focused title, moves along Continue Watching and exercises transitions
-between it and the grid. These samples are reported separately from the
+between it and the grid three times. These samples are reported separately from the
 listings-off scenarios. The test provider then advances all six playback
 positions by one minute and resets them. Both builds must show 54 and then 55
 minutes remaining on the first tile. Check `artwork.log` for actual requests

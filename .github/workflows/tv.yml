@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
   workflow_dispatch:
 
@@ -23,8 +24,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.version == 'base' && github.event.pull_request.base.sha || github.sha }}
+          # Draft iterations compare against the previous push. Opening or
+          # marking ready for review always measures against the target branch.
+          ref: >-
+            ${{ matrix.version == 'base' &&
+                (github.event.pull_request.draft && github.event.before || github.event.pull_request.base.sha)
+                || github.sha }}
           persist-credentials: false
+      - name: Record benchmark revision
+        run: echo "Built commit $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

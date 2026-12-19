@@ -161,3 +161,21 @@ class ProfilerTest(unittest.TestCase):
             for label in ["Performance Mode", mode, "Record Home performance", recorder]:
                 ET.SubElement(tree, "node", text=label)
             self.assertEqual(recorder, recording_state(tree))
+
+
+class LaunchTimeTest(unittest.TestCase):
+    def test_only_times_a_cold_launcher_activity(self):
+        from tv_navigation import cold_start_ms
+        output = "Status: ok\nLaunchState: COLD\nActivity: app.lumen.launcher/.MainActivity\nTotalTime: 630"
+        self.assertEqual(630, cold_start_ms(output))
+        for bad in [output.replace("COLD", "WARM"), output.replace("630", "0"),
+                    output.replace("app.lumen.launcher", "com.android.permissioncontroller")]:
+            self.assertIsNone(cold_start_ms(bad))
+
+    def test_ignores_fully_drawn_from_a_previous_process(self):
+        from tv_navigation import fully_drawn_ms
+        prior = "Fully drawn app.lumen.launcher/.MainActivity: +405ms\n"
+        self.assertIsNone(fully_drawn_ms(prior + "launch-2", "launch-2"))
+        self.assertEqual(405, fully_drawn_ms("launch-1\n" + prior, "launch-1"))
+        log = prior + "launch-2\nFully drawn app.lumen.launcher/.MainActivity: +1s072ms"
+        self.assertEqual(1072, fully_drawn_ms(log, "launch-2"))

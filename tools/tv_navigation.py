@@ -60,7 +60,7 @@ def exercise(out, name, keys):
     if len(times) < 5:
         raise RuntimeError(f"{name}: insufficient animation frames ({len(times)})")
     p95 = statistics.quantiles(times, n=20, method="inclusive")[18]
-    if name == "continue-row":
+    if name == "continue-row-1":
         with (out / "summary.md").open("a") as summary:
             print("\nWith listings enabled and six seeded items.\n", file=summary)
             print("| Scenario | Frames | Median | p95 | Worst | Over 16.67 ms |", file=summary)
@@ -281,6 +281,54 @@ def test_profiler(out):
     check_focus()
 
 
+def cold_start_ms(result):
+    """am start can time a system permission dialog instead of the launcher."""
+    fields = dict(re.findall(r"^([A-Za-z]+): (.*)$", result, re.M))
+    activity = fields.get("Activity", "")
+    if (fields.get("Status") != "ok" or fields.get("LaunchState") != "COLD"
+            or activity not in (f"{APP}/.MainActivity", f"{APP}/{APP}.MainActivity")):
+        return None
+    value = fields.get("TotalTime", "")
+    return int(value) if value.isdigit() and int(value) > 0 else None
+
+
+def fully_drawn_ms(log, marker):
+    # ReportDrawnWhen waits until initial focus has been requested.
+    _, found, window = log.rpartition(marker)
+    if not found:
+        return None
+    match = re.search(
+        rf"Fully drawn {re.escape(APP)}/(?:{re.escape(APP)})?\.MainActivity[^:]*: "
+        r"\+(?:(\d+)s)?(\d+)ms", window)
+    return int(match[1] or 0) * 1000 + int(match[2]) if match else None
+
+
+def measure_launches(out):
+    """Repeat process-cold starts with permissions granted and disk caches warm."""
+    starts, ready = [], []
+    for trial in range(1, 6):
+        marker = f"launch-{out.name}-{trial}"
+        shell(f"am force-stop {APP}; log -t AtriumStartup {marker}")
+        result = shell(f"am start -W -n {APP}/.MainActivity")
+        time.sleep(3)
+        check_focus()
+        log = shell("logcat -d -s AtriumStartup:I ActivityTaskManager:I ActivityManager:I")
+        elapsed = cold_start_ms(result)
+        drawn = fully_drawn_ms(log, marker) if elapsed else None
+        (out / f"launch-{trial}.txt").write_text(result + "\n" + log.rpartition(marker)[2])
+        if elapsed is not None:
+            starts.append(elapsed)
+        if drawn is not None:
+            ready.append(drawn)
+    with (out / "summary.md").open("a") as summary:
+        print("\nProcess-cold launches after granting TV listings. Disk caches are warm.", file=summary)
+        for label, values in (("First display", starts), ("Fully drawn", ready)):
+            median = f"{statistics.median(values)} ms" if len(values) >= 3 else "insufficient data"
+            line = f"- {label} median {median} ({len(values)}/5 valid, samples in ms {values})"
+            print(line)
+            print(line, file=summary)
+
+
 def benchmark(label, apk):
     out = Path("tv-results") / label
     out.mkdir(parents=True, exist_ok=True)
@@ -337,8 +385,8 @@ def benchmark(label, apk):
         shell(f"pm clear-permission-flags {APP} {LISTINGS} user-fixed")
         shell(f"log -p i -t AtriumFixture load-{label}")
         shell(f"pm grant {APP} {LISTINGS}")
-        shell(f"am start -W -n {APP}/.MainActivity")
-        time.sleep(8)
+        measure_launches(out)
+        time.sleep(5)
         check_focus()
         (out / "listings-enabled.png").write_bytes(adb("exec-out", "screencap", "-p"))
         # The seeded provider is independent of YouTube and network availability.
@@ -349,8 +397,15 @@ def benchmark(label, apk):
         (out / "continue.xml").write_text(tree)
         if "Atrium sample 1" not in tree:
             raise RuntimeError("The first seeded Watch Next tile did not appear")
-        exercise(out, "continue-row", "22 22 21 21")
-        exercise(out, "continue-grid", "20 19 20 19")
+        for trial in range(1, 4):
+            exercise(out, f"continue-row-{trial}", "22 22 21 21")
+            exercise(out, f"continue-grid-{trial}", "20 19 20 19")
+        # Keep a settled grid landing for checking that the label is not
+        # clipped. This extra round trip is outside every timed scenario.
+        shell("input keyevent 20; sleep 1")
+        (out / "continue-grid.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        shell("input keyevent 19; sleep 1")
+        check_focus()
         test_playback_updates(out)
         if label == "candidate":
             test_removal(out)
