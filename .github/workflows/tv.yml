@@ -1,7 +1,7 @@
 name: Android TV performance
 on:
   push:
-    branches: [main, codex/atrium-tv-performance]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tv-${{ github.event.pull_request.head.sha || github.sha }}
+  group: tv-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,11 +30,23 @@ jobs:
         run: |
           python3 -m unittest discover -s tools
           ./gradlew testDebugUnitTest :app:assembleRelease
+      - name: Check out the comparison version
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: comparison
+          persist-credentials: false
+      - name: Build comparison APK
+        if: github.event_name == 'pull_request'
+        working-directory: comparison
+        run: ./gradlew :app:assembleRelease
       - name: Enable hardware virtualization
         run: sudo chmod 666 /dev/kvm
       - name: Exercise remote navigation on Android TV
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
+          disable-animations: false
           api-level: 34
           target: android-tv
           arch: x86

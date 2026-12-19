@@ -151,3 +151,35 @@ Dependencies only point inward: features depend on `core/*`; `core` modules don'
 - **Reset Atrium's settings:** `adb shell pm clear app.lumen.launcher`
 - **Custom font:** drop an `.ttf` into `core/designsystem/src/main/res/font/` and set `Family`
   in `Tokens.kt`; Inter or SF-like fonts fit the design.
+
+## Cloud navigation tests
+
+The **Android TV performance** GitHub Actions workflow runs the JVM and Python tests,
+builds the R8 release APK and opens it on a fresh Android TV 14 emulator at 1080p.
+On pull requests it tests the base version first on the same emulator. Each build
+gets three passes with animations at normal speed. It sends remote keys to move along the dock, down, back up and through a mixed sequence.
+It checks that Atrium keeps window focus and records animation frames. The installed
+apps and programs come from the emulator. A clean image can go straight from the dock
+to the grid without Continue Watching.
+
+Open the workflow run's summary for the timing table. The `tv-performance` artifact
+retains screenshots, raw `gfxinfo` data, memory statistics, crash logs and unit test
+reports for seven days. Open the separate navigation trace in Perfetto to inspect
+thread scheduling, rendering and garbage collection during a sequence of remote presses. The summary measures time from intended vsync to frame
+completion. Pipelining can make this longer than one refresh even when the display
+keeps up. Compare repeated runs of the same scenario. Software graphics and shared
+runner load make an absolute 60 FPS pass/fail threshold unreliable here.
+
+To reproduce on a disposable Android TV emulator, start the emulator, make it the
+only connected device, and run from the project root with Python 3.9 or newer.
+
+```sh
+python3 -m unittest discover -s tools
+./gradlew testDebugUnitTest :app:assembleRelease
+python3 tools/tv_navigation.py
+```
+
+For a presentation-time check on a Chromecast with Continue Watching populated,
+open Atrium, focus the first dock tile, then leave the remote untouched and run
+`python3 tools/measure_vertical.py SERIAL --runs 5`. This uses SurfaceFlinger
+timestamps and reports frame gaps against the actual refresh period.

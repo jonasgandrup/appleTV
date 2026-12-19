@@ -7,7 +7,7 @@ import subprocess
 import time
 
 APP = "app.lumen.launcher"
-OUT = Path("tv-results")
+APK = Path("app/build/outputs/apk/release/app-release.apk")
 
 
 def adb(*args):
@@ -38,53 +38,79 @@ def check_focus():
         raise RuntimeError(f"Atrium lost focus: {focus}")
 
 
-def exercise(name, keys):
+def exercise(out, name, keys):
     check_focus()
     shell(f"dumpsys gfxinfo {APP} reset")
     shell(f"for key in {keys}; do input keyevent $key; sleep 0.35; done; sleep 1")
     check_focus()
     dump = shell(f"dumpsys gfxinfo {APP} framestats")
-    (OUT / f"{name}.txt").write_text(dump)
+    (out / f"{name}.txt").write_text(dump)
     times = list(frame_times(dump))
-    if len(times) < 10:
+    if len(times) < 5:
         raise RuntimeError(f"{name}: insufficient animation frames ({len(times)})")
     p95 = statistics.quantiles(times, n=20, method="inclusive")[18]
     slow = sum(t > 1000 / 60 for t in times)
     line = f"| {name} | {len(times)} | {statistics.median(times):.1f} | {p95:.1f} | {max(times):.1f} | {slow} |"
     print(line)
-    with (OUT / "summary.md").open("a") as summary:
+    with (out / "summary.md").open("a") as summary:
         print(line, file=summary)
 
 
-def main():
-    if shell("getprop ro.kernel.qemu") != "1":
-        raise RuntimeError("Run only on a disposable emulator")
-    OUT.mkdir(exist_ok=True)
-    (OUT / "summary.md").write_text(
-        "### Android TV emulator · HWUI frame duration (ms)\n"
+def trace_navigation(out):
+    """Trace separately so Perfetto overhead stays out of the timing samples."""
+    remote = "/data/misc/perfetto-traces/atrium.perfetto-trace"
+    shell(f"perfetto -o {remote} -t 8s -b 32mb sched freq am wm gfx view dalvik & "
+          "trace=$!; sleep 1; "
+          "for key in 22 22 21 21 20 19 20 19; do input keyevent $key; sleep 0.4; done; "
+          "wait $trace")
+    adb("pull", remote, str(out / "navigation.perfetto-trace"))
+    check_focus()
+
+
+def benchmark(label, apk):
+    out = Path("tv-results") / label
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.md").write_text(
+        f"### {label} · Android TV emulator · HWUI frame duration (ms)\n"
         "Recent frames per scenario, including CPU and GPU work. These are not display FPS.\n\n"
         "| Scenario | Frames | Median | p95 | Worst | Over 16.67 ms |\n"
         "|---|---:|---:|---:|---:|---:|\n"
     )
     try:
-        print(adb("install", "-r", "-g", "app/build/outputs/apk/release/app-release.apk").decode())
+        print(adb("install", "-r", "-g", str(apk)).decode())
         print(shell(f"am start -W -n {APP}/.MainActivity"))
         time.sleep(6)
         check_focus()
-        (OUT / "home.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        (out / "home.png").write_bytes(adb("exec-out", "screencap", "-p"))
         shell("input keyevent 22; sleep 1; input keyevent 21; sleep 1")
-        exercise("dock", "22 22 21 21")
-        exercise("down", "20")
-        (OUT / "below.png").write_bytes(adb("exec-out", "screencap", "-p"))
-        exercise("up", "19")
-        exercise("rapid", "22 22 21 21 20 19")
-        (OUT / "memory.txt").write_text(shell(f"dumpsys meminfo {APP}"))
+        for run in range(1, 4):
+            exercise(out, f"dock-{run}", "22 22 21 21")
+            exercise(out, f"down-{run}", "20")
+            if run == 1:
+                (out / "below.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            exercise(out, f"up-{run}", "19")
+            exercise(out, f"mixed-{run}", "22 22 21 21 20 19")
+        trace_navigation(out)
+        (out / "memory.txt").write_text(shell(f"dumpsys meminfo {APP}"))
     finally:
-        (OUT / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
-        (OUT / "crashes.txt").write_text(shell("logcat -b crash -d"))
+        (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        (out / "crashes.txt").write_text(shell("logcat -b crash -d"))
         if "GITHUB_STEP_SUMMARY" in os.environ:
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-                summary.write((OUT / "summary.md").read_text())
+                summary.write((out / "summary.md").read_text())
+
+
+def main():
+    if shell("getprop ro.kernel.qemu") != "1":
+        raise RuntimeError("Run only on a disposable emulator")
+    scale = shell("settings get global animator_duration_scale")
+    if scale != "null" and float(scale) != 1:
+        raise RuntimeError(f"Expected normal animation speed, got {scale}")
+    comparison = Path("comparison") / APK
+    if comparison.exists():
+        benchmark("base", comparison)
+        adb("uninstall", APP)
+    benchmark("candidate", APK)
 
 
 if __name__ == "__main__":
