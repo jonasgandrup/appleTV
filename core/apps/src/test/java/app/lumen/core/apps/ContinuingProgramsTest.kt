@@ -11,12 +11,14 @@ class ContinuingProgramsTest {
 
     @Test fun oneReadEvenForLargeOrEmptyCatalogs() {
         var queries = 0
+        var fallbacks = 0
         val apps = List(100) { "app$it" }
         for (packages in listOf(apps, emptyList())) {
-            val items = continuingPrograms(packages, 8, { queries++; emptyList() }, { error("unexpected fallback") })
+            val items = continuingPrograms(packages, 8, { queries++; emptyList() }, { fallbacks++; emptyList() })
             assertEquals(0, items.size)
         }
         assertEquals(1, queries)
+        assertEquals(0, fallbacks)
     }
 
     @Test fun bulkAndPerAppQueriesAgreeOnTiesWatchlistAndLimits() {

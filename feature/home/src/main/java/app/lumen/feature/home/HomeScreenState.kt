@@ -63,6 +63,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
 
     val editor = HomeEditor()
     val motion = BrowseMotion(browsingBelow)
+    val stages = StageCache()
     private val navigating get() = motion.running || scroll.state.isScrollInProgress
     val liveFrost = LiveFrost { navigating }
 

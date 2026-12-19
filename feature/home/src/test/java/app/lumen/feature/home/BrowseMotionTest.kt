@@ -26,20 +26,17 @@ class BrowseMotionTest {
         runBlocking(clock) {
             val motion = BrowseMotion(false)
             motion.position.floatValue = 0.25f
-            motion.frost.floatValue = 0.25f
             motion.stage.floatValue = 0f
             motion.move(false)
             assertTrue(clock.ms in 210L..250L)
             assertFalse(motion.running)
             assertEquals(0f, motion.position.floatValue, 0f)
-            assertEquals(0f, motion.frost.floatValue, 0f)
             assertEquals(1f, motion.stage.floatValue, 0f)
             val end = clock.ms
             motion.move(false)
             assertEquals(end, clock.ms)
             motion.move(true)
             assertEquals(1f, motion.position.floatValue, 0f)
-            assertEquals(1f, motion.frost.floatValue, 0f)
             assertEquals(0f, motion.stage.floatValue, 0f)
         }
     }

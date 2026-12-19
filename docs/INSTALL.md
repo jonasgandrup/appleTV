@@ -214,3 +214,11 @@ frame. This workload includes pauses between remote presses. Inspect
 from a directory containing the extracted `tv-results` folder. CI uses Perfetto
 v60.0. Use the same emulator, graphics backend and input sequence when comparing
 results. A real Chromecast has a different GPU and display pipeline.
+
+The CPU table uses scheduler events within those same first and last presentations.
+It divides each thread's running time by the interval count. This helps separate
+UI work from the software renderer. Neither number is a frame duration. The
+screenshot table compares exact PNG files for the first grid row, deep scroll
+and both app returns. A difference calls for inspecting the artifact, since the
+emulator can also capture an animation before it settles. Home's live clock and
+provider content are excluded.

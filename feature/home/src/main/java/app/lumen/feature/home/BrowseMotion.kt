@@ -39,7 +39,6 @@ internal fun browseDuration(distance: Float): Int =
 internal class BrowseMotion(below: Boolean) {
     val position = mutableFloatStateOf(if (below) 1f else 0f)
     val stage = mutableFloatStateOf(if (below) 0f else 1f)
-    val frost = mutableFloatStateOf(if (below) 1f else 0f)
     var running by mutableStateOf(false)
         private set
 
@@ -47,8 +46,7 @@ internal class BrowseMotion(below: Boolean) {
         val target = if (below) 1f else 0f
         val from = position.floatValue
         val alpha = stage.floatValue
-        val blur = frost.floatValue
-        val distance = maxOf(abs(target - from), abs(target - blur))
+        val distance = abs(target - from)
         if (distance == 0f && alpha == 1f - target) return
         val duration = browseDuration(distance).coerceAtLeast(90)
         val fadePortion = if (below) 0.34f else 0.65f
@@ -57,7 +55,6 @@ internal class BrowseMotion(below: Boolean) {
             animate(0f, 1f, animationSpec = tween(duration, easing = LinearEasing)) { progress, _ ->
                 val t = BrowseEasing.transform(progress)
                 position.floatValue = from + (target - from) * t
-                frost.floatValue = blur + (target - blur) * t
                 val fade = FastOutSlowInEasing.transform((progress / fadePortion).coerceAtMost(1f))
                 stage.floatValue = alpha + (1f - target - alpha) * fade
             }

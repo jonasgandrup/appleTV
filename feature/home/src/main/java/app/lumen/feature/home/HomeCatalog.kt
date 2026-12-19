@@ -39,8 +39,8 @@ data class HomeUiState(
     /** Everything not pinned to the Top Shelf, for the grid below it: apps, and folders holding the rest. */
     val grid: List<HomeItem> = emptyList(),
     val settings: LauncherSettings = LauncherSettings(),
+    internal val appByPackage: Map<String, AppInfo> = allApps.associateBy { it.packageName },
 ) {
-    internal val appByPackage = allApps.associateBy { it.packageName }
 
     fun folderOf(app: AppInfo): HomeItem.Folder? =
         grid.filterIsInstance<HomeItem.Folder>().firstOrNull { folder -> folder.apps.any { it.packageName == app.packageName } }
@@ -90,6 +90,7 @@ private fun arrangeHome(list: List<AppInfo>, prefs: LauncherSettings): HomeUiSta
         loading = false,
         favorites = favorites,
         allApps = visible,
+        appByPackage = byPackage,
         grid = items.inSavedOrder(prefs.gridOrder) { it.key },
         settings = prefs,
     )

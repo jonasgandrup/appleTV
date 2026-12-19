@@ -18,7 +18,6 @@ import app.lumen.core.settings.AppFolder
 import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,18 +52,13 @@ class HomeViewModel(
     /** Whether programs can be read at all; a read without this found nothing and should be done again. */
     suspend fun canReadPrograms(): Boolean = withContext(Dispatchers.IO) { topShelf.hasPermission }
 
-    private val continuing = MutableStateFlow<List<UpNextItem>>(emptyList())
-    /** What the user is in the middle of across all their apps, most recently watched first. */
-    val continueWatching: StateFlow<List<UpNextItem>> = continuing
-
-    suspend fun refreshContinueWatching(packageNames: List<String>) {
-        continuing.value = topShelf.continueWatching(packageNames)
-    }
+    val continueWatching = topShelf.continueWatching
+    suspend fun refreshContinueWatching(packageNames: List<String>) = topShelf.refreshContinueWatching(packageNames)
 
     fun setClickSounds(enabled: Boolean) = viewModelScope.launch { settings.setNavigationSounds(enabled) }
 
     fun removeProgram(item: UpNextItem) {
-        continuing.value = topShelf.removeProgram(item)
+        topShelf.removeProgram(item)
         viewModelScope.launch { settings.setRemovedPrograms(topShelf.removedPrograms) }
     }
 

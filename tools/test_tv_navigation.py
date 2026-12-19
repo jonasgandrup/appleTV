@@ -37,3 +37,19 @@ class PresentationTest(unittest.TestCase):
         from display_pacing import pacing
         count, fps, median, _, worst = pacing([0, 20_000_000, 40_000_000, 500_000_000])
         self.assertEqual((count, fps, median, worst), (3, 6.0, 20.0, 460.0))
+
+    def test_compare_screens_reports_differences_and_skips_standalone_builds(self):
+        from display_pacing import compare_screens
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as root:
+            results = Path(root)
+            self.assertEqual([], compare_screens(results))
+            for build in ("base", "candidate"):
+                (results / build).mkdir()
+                for name in ("below", "grid", "return-0", "return-1"):
+                    (results / build / f"{name}.png").write_bytes(b"fixture")
+            (results / "candidate/grid.png").write_bytes(b"different")
+            lines = compare_screens(results)
+            self.assertIn("| grid | Review artifact |", lines)
+            self.assertIn("| return-0 | Yes |", lines)

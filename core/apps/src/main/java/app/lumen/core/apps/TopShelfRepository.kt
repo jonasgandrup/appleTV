@@ -80,16 +80,20 @@ class TopShelfRepository(context: Context) {
     private val context = context.applicationContext
     private val reader = TvProgramReader(this.context.contentResolver)
     private val artwork = ArtworkSource(this.context)
-    private val cache = ConcurrentHashMap<String, Entry>()
+    // Enough for the visible shelf and its two neighbors at the largest tile
+    // size. Count even empty rows so package churn cannot grow this indefinitely.
+    private val cache = ShelfCache<Entry>(48L * 1024 * 1024) { entry ->
+        1024L + entry.art?.recommendations.orEmpty().sumOf {
+            it.thumbnail.byteCount.toLong() + it.glow.byteCount
+        }
+    }
     private val reads = ConcurrentHashMap<String, Mutex>()
     // Few at a time, so a row being read doesn't compete with the animation on screen for this device's four cores.
     private val downloading = Dispatchers.IO.limitedParallelism(MAX_DOWNLOADS)
     private val pipeline = ArtworkPipeline(MAX_DOWNLOADS, downloading)
     private val decoding = Dispatchers.Default.limitedParallelism(MAX_DECODES)
-    /** Replaced whole, by [continueWatching], which runs one at a time, and by [removeProgram]. */
-    @Volatile
-    private var continuing: List<UpNextItem> = emptyList()
-    private var continuingSignature: List<Pair<String, String>>? = null
+    private val continuing = MutableStateFlow<List<UpNextItem>>(emptyList())
+    val continueWatching = continuing.asStateFlow()
 
     /** Programs the user removed, and where they were in each then. See [removeProgram]. */
     @Volatile
@@ -151,10 +155,10 @@ class TopShelfRepository(context: Context) {
     fun peek(packageName: String): ShelfArt? = cache[packageName]?.art
 
     suspend fun load(packageName: String): ShelfArt? {
-        cache[packageName]?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
+        cache.fresh(packageName)?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
         // The user can reach a tile while its speculative read is still in flight.
         return reads.getOrPut(packageName) { Mutex() }.withLock {
-            cache[packageName]?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
+            cache.fresh(packageName)?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
             readShelf(packageName)
         }
     }
@@ -166,6 +170,7 @@ class TopShelfRepository(context: Context) {
     private suspend fun readShelf(packageName: String): ShelfArt? {
         return withContext(Dispatchers.IO) {
             if (!hasPermission) return@withContext null
+            val stamp = cache.stamp()
             val loaded = try {
                 query(packageName)
             } catch (e: CancellationException) {
@@ -190,7 +195,7 @@ class TopShelfRepository(context: Context) {
                 trustsChanges -> Long.MAX_VALUE
                 else -> now + CACHE_MS
             }
-            cache[packageName] = Entry(art, staleAt, complete, loaded?.source)
+            cache.put(packageName, Entry(art, staleAt, complete, loaded?.source), stamp)
             art
         }
     }
@@ -199,9 +204,7 @@ class TopShelfRepository(context: Context) {
     fun isIncomplete(packageName: String): Boolean = cache[packageName]?.complete == false
 
     /** Everything is reread the next time it's asked for, while still showing what's known until then. */
-    fun expireAll() {
-        cache.replaceAll { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
-    }
+    fun expireAll() = cache.expireAll()
 
     /**
      * Lets go of every app's row, for when another app has the screen and could use the memory. Only the
@@ -216,47 +219,51 @@ class TopShelfRepository(context: Context) {
      * merely suggests or has on a watchlist stay out. Anything that didn't change since last time isn't
      * fetched again.
      */
-    suspend fun continueWatching(packageNames: List<String>): List<UpNextItem> {
-        return withContext(Dispatchers.IO) {
-            if (!hasPermission) return@withContext emptyList()
-            val programs = reader.continuing(packageNames, MAX_UP_NEXT, removedPrograms).take(MAX_CONTINUING)
-            // Match on provider and artwork too. A new picture can arrive without a title
-            // or progress change, and two apps can publish the same program.
-            val signature = programs.map { (packageName, program) -> packageName to program.key }
-            if (signature == continuingSignature) return@withContext continuing
-            coroutineScope {
-                val known = continuing.associateBy { it.packageName to it.key }
-                val requests = programs.map { (pkg, program) ->
-                    if ((pkg to program.key) in known) emptyList() else program.art.take(1)
-                }
-                val items = pipeline.load(requests, artwork::read) { index, images ->
-                    val (pkg, program) = programs[index]
-                    known[pkg to program.key] ?: images.firstOrNull()?.let { bytes ->
-                        withContext(decoding) { upNextItem(pkg, program, bytes) }
-                    }
-                }.filterNotNull()
-                // A download that failed gets another try next time, with the fuller row staying up until then.
-                if (items.size < continuing.size && items.size < programs.size) return@coroutineScope continuing
-                if (items.size == programs.size) continuingSignature = signature
-                continuing = items
-                items
-            }
+    suspend fun refreshContinueWatching(packageNames: List<String>): Boolean = withContext(Dispatchers.IO) {
+        if (!hasPermission) {
+            continuing.value = emptyList()
+            return@withContext false
         }
+        val previous = continuing.value
+        val programs = reader.continuing(packageNames, MAX_UP_NEXT, removedPrograms).take(MAX_CONTINUING)
+        // The displayed row itself is the signature. Partial downloads leave
+        // missing items unmatched, so the next refresh will retry them.
+        if (previous.size == programs.size && previous.indices.all { i ->
+                previous[i].packageName == programs[i].first && previous[i].key == programs[i].second.key
+            }
+        ) return@withContext true
+        val known = previous.associateBy { it.packageName to it.key }
+        val requests = programs.map { (pkg, program) ->
+            if ((pkg to program.key) in known) emptyList() else program.art.take(1)
+        }
+        val items = pipeline.load(requests, artwork::read) { index, images ->
+            val (pkg, program) = programs[index]
+            known[pkg to program.key] ?: images.firstOrNull()?.let { bytes ->
+                withContext(decoding) { upNextItem(pkg, program, bytes) }
+            }
+        }.filterNotNull()
+        // Keep a fuller row on transient failure. Never overwrite a removal
+        // that happened while the new artwork was being downloaded.
+        if (items.size >= previous.size || items.size == programs.size) {
+            continuing.compareAndSet(previous, items)
+        }
+        true
     }
 
     /**
      * Hides [item] from Continue Watching, the stage and full screen. Apps' own lists can't be changed
      * from here, so it comes back only once where the user is in it changes, meaning they've watched
-     * it, or once a new episode is out. Returns what's left of Continue Watching; the stage catches up
+     * it, or once a new episode is out. Continue Watching updates immediately. The stage catches up
      * on its next read.
      */
-    fun removeProgram(item: UpNextItem): List<UpNextItem> {
+    fun removeProgram(item: UpNextItem) {
         val key = programKey(item.packageName, item.title)
         // Taken out first, so the newest removal goes last and is the last to be forgotten.
         removedPrograms = removedPrograms - key + (key to item.place)
-        cache.computeIfPresent(item.packageName) { _, entry -> Entry(entry.art, 0L, entry.complete, entry.source) }
-        continuing = continuing.filterNot { it.packageName == item.packageName && it.title == item.title }
-        return continuing
+        cache.expireAll()
+        continuing.update { items ->
+            items.filterNot { it.packageName == item.packageName && it.title == item.title }
+        }
     }
 
     /** Whether a read that came up short lost something, rather than the app having dropped it. */

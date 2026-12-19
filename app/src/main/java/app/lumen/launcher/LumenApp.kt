@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -21,6 +22,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -72,8 +75,8 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
 
     // Only touched with click sounds on, so they're never set up, nor their sounds made, for someone who turned them off.
     CompositionLocalProvider(LocalUiSounds provides sounds) {
-        AnimatedContent(
-            targetState = destination,
+        val transition = updateTransition(destination, label = "destination")
+        transition.AnimatedContent(
             transitionSpec = {
                 val grow = tween<Float>(SETTINGS_ZOOM_MS, easing = FastOutSlowInEasing)
                 if (targetState == Destination.Settings) {
@@ -88,8 +91,10 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
                         .apply { targetContentZIndex = -1f }
                 }
             },
-            modifier = Modifier.fillMaxSize().onSizeChanged { screen = it },
-            label = "destination",
+            modifier = Modifier.fillMaxSize().onSizeChanged { screen = it }.drawBehind {
+                // Both screens can be translucent while Settings shrinks back into its tile.
+                if (transition.isRunning || transition.currentState != transition.targetState) drawRect(Color.Black)
+            },
         ) { target ->
             saved.SaveableStateProvider(target.name) {
                 when (target) {

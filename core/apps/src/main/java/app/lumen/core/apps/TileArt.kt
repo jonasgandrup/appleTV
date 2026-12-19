@@ -110,7 +110,7 @@ internal object TileArt {
     /** Average color of the banner's opaque border pixels, or null if its border is mostly transparent. */
     private fun edgeColor(banner: Drawable, aspect: Float): Int? {
         val sw = EDGE_SAMPLE_WIDTH
-        val sh = (sw / aspect).roundToInt().coerceAtLeast(2)
+        val sh = (sw / aspect).roundToInt().coerceIn(2, 4 * EDGE_SAMPLE_WIDTH)
         val small = banner.toBitmap(sw, sh)
         val pixels = IntArray(sw * sh)
         small.getPixels(pixels, 0, sw, 0, 0, sw, sh)

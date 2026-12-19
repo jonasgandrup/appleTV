@@ -43,11 +43,9 @@ internal fun ContinueWatchingRefresh(
     val tvAppPackages = remember(allApps) { allApps.filter { it.isTvApp }.map { it.packageName } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(tvAppPackages, removedPrograms, ui) {
-        if (tvAppPackages.isEmpty()) return@LaunchedEffect
         readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsProgramChanges }, CONTINUE_RECHECK_MS) {
             if (viewModel.continueWatching.value.isNotEmpty()) ui.awaitIdleForRefresh()
             viewModel.refreshContinueWatching(tvAppPackages)
-            viewModel.canReadPrograms()
         }
     }
 }
@@ -256,13 +254,14 @@ internal fun ShelfPrefetch(viewModel: HomeViewModel, ui: HomeScreenState, apps: 
                     if (moved) direction = index.compareTo(previous)
                     previous = index
                     delay(if (moved) 340L else 1_500L)
-                    for ((rank, next) in shelfOrder(apps.size, index, direction).withIndex()) {
-                        if (rank == 2) delay(700L)
+                    // Leave room for the visible row in the artwork cache.
+                    for (next in shelfOrder(apps.size, index, direction).take(2)) {
                         val app = apps[next]
-                        if (viewModel.cachedShelfArt(app) != null) continue
                         ui.awaitIdleForRefresh()
                         awaitHomeFrames()
-                        viewModel.shelfArt(app)
+                        val shelf = viewModel.cachedShelfArt(app) ?: viewModel.shelfArt(app)
+                        val glow = shelf?.recommendations?.firstOrNull()?.glow
+                        ui.stages.prepare(viewModel.state.value.settings.wallpaper, app, glow)
                     }
                 }
             }
