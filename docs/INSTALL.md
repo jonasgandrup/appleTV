@@ -265,6 +265,13 @@ from a directory containing the extracted `tv-results` folder. CI uses Perfetto
 v60.0. Use the same emulator, graphics backend and input sequence when comparing
 results. A real Chromecast has a different GPU and display pipeline.
 
+The remote table pairs each injected key-down with the first presented launcher
+frame started after the key reached the app. Each `navigation*.keys.csv` file
+separates input delivery time from the subsequent wait for presentation. This
+is a proxy for response. It cannot verify which pixels changed or include
+Bluetooth latency. If any trace lacks a complete set of 14 key pairs and
+presentations, the summary omits the remote comparison.
+
 The CPU table uses scheduler events within those same first and last presentations.
 It divides each thread's running time by the interval count. This helps separate
 UI work from the software renderer. Neither number is a frame duration.

@@ -48,6 +48,23 @@ Flags,IntendedVsync,FrameCompleted,
 
 
 class PresentationTest(unittest.TestCase):
+    def test_remote_timings_include_queueing_and_require_complete_key_pairs(self):
+        from display_pacing import key_timings
+        row = dict(key_ns="1000000", delivered_ns="3000000", presented_ns="31000000", events="2")
+        self.assertEqual([(2, 28, 30)] * 14, key_timings([row] * 14))
+        self.assertIsNone(key_timings([row] * 13))
+        for bad in [dict(events="1"), dict(presented_ns="[NULL]"), dict(delivered_ns="1")]:
+            self.assertIsNone(key_timings([row] * 13 + [dict(row, **bad)]))
+
+    def test_remote_comparison_omits_incomplete_trials(self):
+        from display_pacing import compare_trials
+        trial = (20, 50, 60, 2, 30, 120, 180)
+        paired = {"base": [trial], "candidate": [trial[:5] + (90, 150)]}
+        self.assertIn("| Key to frame median (ms) | 120.00 | 90.00 | -25.0% |", compare_trials(paired))
+        paired["base"] = [trial[:5]]
+        self.assertNotIn("Key to frame", " ".join(compare_trials(paired)))
+
+
     def test_render_cost_counts_repeated_layers_and_ignores_missing_driver_data(self):
         from display_pacing import render_cost
         rows = [

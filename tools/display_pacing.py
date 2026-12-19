@@ -23,6 +23,59 @@ ORDER BY presented_ns
 """
 
 
+# Android's injected key-down and key-up share an event timestamp. Only
+# count an app frame that started after input arrived on the main thread.
+REMOTE_QUERY = """
+WITH inputs AS (
+    SELECT cast(substr(s.name, instr(s.name,'eventTimeNano=')+14) AS int) AS key_ns,
+           min(s.ts) AS delivered_ns, count(*) AS events
+    FROM slice s JOIN thread_track ON thread_track.id = s.track_id
+    JOIN thread USING (utid) JOIN process USING (upid)
+    WHERE process.name='app.lumen.launcher' AND thread.is_main_thread
+      AND s.name GLOB 'deliverInputEvent *eventTimeNano=*'
+    GROUP BY key_ns
+), presentations AS (
+    SELECT app.ts AS started_ns, display.ts+display.dur AS presented_ns
+    FROM actual_frame_timeline_slice app
+    JOIN actual_frame_timeline_slice display USING (display_frame_token)
+    WHERE display.layer_name IS NULL AND display.dur>0
+      AND app.layer_name LIKE '%app.lumen.launcher/app.lumen.launcher.MainActivity%'
+      AND app.present_type NOT LIKE '%Dropped%'
+)
+SELECT key_ns,delivered_ns,events,min(presented_ns) AS presented_ns
+FROM inputs LEFT JOIN presentations ON started_ns >= delivered_ns
+GROUP BY key_ns,delivered_ns,events ORDER BY key_ns
+"""
+
+def key_timings(rows):
+    """Reject partial traces instead of dropping a slow event at the end."""
+    samples = []
+    for row in rows:
+        try:
+            sent, delivered, seen = (int(row[k]) for k in ("key_ns", "delivered_ns", "presented_ns"))
+        except (ValueError, TypeError):
+            return None
+        if row["events"] != "2" or not 0 < sent <= delivered < seen:
+            return None
+        samples.append(((delivered - sent) / 1e6, (seen - delivered) / 1e6, (seen - sent) / 1e6))
+    return samples if len(samples) == 14 else None
+
+
+def remote_timing(processor, trace):
+    data = subprocess.check_output(
+        [processor, "query", "--format", "csv", trace, REMOTE_QUERY], text=True, timeout=60
+    )
+    samples = key_timings(csv.DictReader(data.splitlines()))
+    if samples is None:
+        return None
+    with trace.with_suffix(".keys.csv").open("w", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(["delivery_ms", "app_to_display_ms", "key_to_display_ms"])
+        writer.writerows(samples)
+    times = [s[2] for s in samples]
+    return statistics.median(times), statistics.quantiles(times, n=20, method="inclusive")[18]
+
+
 def pacing(timestamps):
     gaps = [(b - a) / 1e6 for a, b in zip(timestamps, timestamps[1:])]
     if len(gaps) < 2 or min(gaps) <= 0:
@@ -108,7 +161,10 @@ def compare_trials(trials):
     lines = ["", "### Median across navigation traces", "",
              "Change is relative to base. Lower times and higher FPS are better.", "",
              "| Metric | Base | Candidate | Change |", "|---|---:|---:|---:|"]
-    for i, label in enumerate(["FPS", "Median gap (ms)", "p95 gap (ms)", "UI (ms)", "RenderThread (ms)"]):
+    labels = ["FPS", "Median gap (ms)", "p95 gap (ms)", "UI (ms)", "RenderThread (ms)"]
+    if all(len(t) == 7 for group in trials.values() for t in group):
+        labels.extend(["Key to frame median (ms)", "Key to frame p95 (ms)"])
+    for i, label in enumerate(labels):
         base, candidate = [statistics.median(t[i] for t in trials[key]) for key in ("base", "candidate")]
         change = f"{(candidate / base - 1) * 100:+.1f}%" if base else "n/a"
         lines.append(f"| {label} | {base:.2f} | {candidate:.2f} | {change} |")
@@ -146,6 +202,11 @@ def main(processor):
             "Includes unpresented frames. Layer area counts recorded texture dimensions, "
             "not actual pixels shaded. Sync is elapsed time inside the emulator graphics driver.", "",
             "| Build | GL draws | Layer area (kpx) | Sync (ms) |", "|---|---:|---:|---:|"]
+    remote = ["", "### Injected remote input", "",
+              "Delay to the first presented launcher frame started after key delivery. "
+              "This includes queueing and excludes the physical remote. "
+              "Only complete 14-key traces are compared.", "",
+              "| Build | Median (ms) | p95 (ms) |", "|---|---:|---:|"]
     render_rows = []
     trials = defaultdict(list)
     traces = sorted(results.glob("*/navigation*.perfetto-trace"), key=lambda t: (t.parent, len(t.name), t.name))
@@ -163,12 +224,18 @@ def main(processor):
         lines.append(f"| {label} | {count} | {fps:.1f} | {median:.1f} | {p95:.1f} | {worst:.1f} |")
         ui, renderer = cpu_cost(processor, trace, values[0], values[-1], count)
         cpu.append(f"| {label} | {ui:.2f} | {renderer:.2f} |")
-        trials[trace.parent.name].append((fps, median, p95, ui, renderer))
+        keys = remote_timing(processor, trace)
+        if keys is None:
+            remote.append(f"| {label} | incomplete | — |")
+        else:
+            remote.append(f"| {label} | {keys[0]:.2f} | {keys[1]:.2f} |")
+        trials[trace.parent.name].append((fps, median, p95, ui, renderer) + (keys or ()))
         cost = render_work(processor, trace)
         if cost:
             draws, area, sync = cost
             render_rows.append(f"| {label} | {draws:.1f} | {area:.1f} | {sync:.2f} |")
     lines.extend(cpu)
+    lines.extend(remote)
     lines.extend(compare_trials(trials))
     if render_rows:
         lines.extend(work + render_rows)
