@@ -58,6 +58,8 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     val firstFocus = FocusRequester()
     val settingsFocus = FocusRequester()
     val continueFirstTile = FocusRequester()
+    val dockRow = FocusRequester()
+    val continueRow = FocusRequester()
     private val tileFocus = mutableMapOf<String, FocusRequester>()
 
     val editor = HomeEditor()

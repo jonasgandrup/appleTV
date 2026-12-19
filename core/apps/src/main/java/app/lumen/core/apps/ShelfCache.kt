@@ -41,3 +41,7 @@ internal class ShelfCache<T : Any>(private val budget: Long, private val sizeOf:
         bytes = 0L
     }
 }
+
+/** A partial preview never substitutes for the full interactive row. */
+internal fun <T> shelfPrograms(programs: List<T>, previewOnly: Boolean): List<T> =
+    if (previewOnly) programs.take(3) else programs

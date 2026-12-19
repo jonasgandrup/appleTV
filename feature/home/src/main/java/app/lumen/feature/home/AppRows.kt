@@ -108,6 +108,8 @@ private val ShelfGlassOutset = 20.dp
 @Composable
 internal fun AppRow(
     apps: List<AppInfo>,
+    rowFocus: FocusRequester,
+    below: FocusRequester?,
     actions: TileActions,
     modifier: Modifier = Modifier,
     lifted: AppInfo? = null,
@@ -137,7 +139,7 @@ internal fun AppRow(
                 .liquidGlass(LumenDimens.GlassCorner, tint = LumenColors.GlassTintClear, clear = true),
         )
         LazyRow(
-            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            modifier = Modifier.fillMaxWidth().focusRequester(rowFocus).focusRestorer(),
             contentPadding = PaddingValues(horizontal = LumenDimens.SafeHorizontal, vertical = LumenDimens.DockInset),
             horizontalArrangement = Arrangement.spacedBy(LumenDimens.TileSpacing),
         ) {
@@ -150,6 +152,7 @@ internal fun AppRow(
                     showLabel = false,
                     modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = TileSlide),
                     tileModifier = first.focusProperties {
+                        if (below != null) down = below
                         // Only link visible neighbors. Narrow displays need lazy focus search.
                         if (fits) {
                             apps.getOrNull(index - 1)?.let { start = actions.focusFor(it.packageName) }
@@ -195,6 +198,7 @@ internal fun AppGrid(
     settingsFocus: FocusRequester? = null,
     deferLowerRows: Boolean = false,
     scroll: HomeScroll? = null,
+    above: FocusRequester? = null,
 ) {
     // When launching on the dock only the first grid row can be visible or
     // receive the first Down. Attach the rest after that first frame. Restored
@@ -221,7 +225,14 @@ internal fun AppGrid(
         content = {
             visibleTiles.forEachIndexed { index, tile ->
                 key(tile.key) {
-                    val first = if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier
+                    // Return through the row's focus restorer, including when
+                    // the most recently viewed program isn't the first one.
+                    val entry = if (index == 0 && firstTileFocus != null) {
+                        Modifier.focusRequester(firstTileFocus)
+                    } else Modifier
+                    val navigation = if (index < columns && above != null) {
+                        entry.focusProperties { up = above }
+                    } else entry
                     val placement = if (scroll == null || rows <= 3) TilePlacement else {
                         TilePlacement.drawWithContent {
                             if (index / columns in drawnRows.value) drawContent()
@@ -233,19 +244,19 @@ internal fun AppGrid(
                             actions = actions,
                             lifted = tile.key == lifted?.key,
                             modifier = placement,
-                            tileModifier = first,
+                            tileModifier = navigation,
                         )
                         is GridTile.Folder -> FolderTile(
                             folder = tile.item,
                             actions = actions,
                             lifted = tile.key == lifted?.key,
                             modifier = placement,
-                            tileModifier = first,
+                            tileModifier = navigation,
                         )
                         GridTile.Settings -> SettingsTile(
                             onClick = onOpenSettings,
                             modifier = placement,
-                            tileModifier = if (settingsFocus != null) first.focusRequester(settingsFocus) else first,
+                            tileModifier = if (settingsFocus != null) navigation.focusRequester(settingsFocus) else navigation,
                         )
                     }
                 }

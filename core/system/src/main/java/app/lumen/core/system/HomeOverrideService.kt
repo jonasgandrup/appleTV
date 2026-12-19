@@ -40,7 +40,7 @@ class HomeOverrideService : AccessibilityService() {
 
     @Volatile
     private var enabled = true
-    private var lastRedirect = 0L
+    private val redirects = HomeRedirectPolicy()
     /** The last app in front, excluding transient overlays and the stock home. */
     private var lastApp: String? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -56,25 +56,34 @@ class HomeOverrideService : AccessibilityService() {
     }
 
     /** A Sleep Timer has nothing left to do once the TV sleeps by itself. */
-    private val screenOff = object : BroadcastReceiver() {
+    private val screenPower = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_ON) {
+                if (redirects.screenOn() && enabled && !HomeOverride.isSuspended()) redirect()
+                return
+            }
+            redirects.screenOff()
             SleepTimer.cancel()
             cancelHomePress()
             handler.removeCallbacks(redirectLater)
-            lastRedirect = 0L
         }
     }
 
     override fun onServiceConnected() {
         instance = this
-        ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        ContextCompat.registerReceiver(this, screenPower, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             SettingsRepository(this@HomeOverrideService).settings
                 .map { it.homeOverride }
                 .distinctUntilChanged()
                 .collect {
                     enabled = it
-                    if (!it) cancelHomePress()
+                    if (!it) {
+                        cancelHomePress()
+                        redirects.otherWindow()
+                        handler.removeCallbacks(redirectLater)
+                    }
                 }
         }
     }
@@ -86,6 +95,7 @@ class HomeOverrideService : AccessibilityService() {
         if (pkg !in StockLaunchers.packages) {
             // The user moved on from the stock home they asked for; resume redirecting.
             if (pkg !in TRANSIENT_PACKAGES) {
+                redirects.otherWindow()
                 HomeOverride.resume()
                 lastApp = pkg
                 handler.removeCallbacks(redirectLater)
@@ -94,11 +104,11 @@ class HomeOverrideService : AccessibilityService() {
         }
         if (!enabled || HomeOverride.isSuspended()) return
 
-        val sinceRedirect = SystemClock.elapsedRealtime() - lastRedirect
-        if (sinceRedirect < DEBOUNCE_MS) {
+        val wait = redirects.stockDelay(SystemClock.elapsedRealtime()) ?: return
+        if (wait > 0) {
             // Dropped, this would strand the user on the stock home. Whatever comes to the front next cancels it.
             handler.removeCallbacks(redirectLater)
-            handler.postDelayed(redirectLater, DEBOUNCE_MS - sinceRedirect)
+            handler.postDelayed(redirectLater, wait)
             return
         }
         redirect()
@@ -113,9 +123,13 @@ class HomeOverrideService : AccessibilityService() {
             // Google TV window and let Android scale and fade the existing windows.
             val options = if (direct && fromApp) {
                 ActivityOptions.makeCustomAnimation(this, R.anim.return_home, R.anim.leave_app).toBundle()
-            } else null
+            } else {
+                // A fallback or wake must not crossfade through Google TV.
+                home.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                null
+            }
             startActivity(home, options)
-            lastRedirect = SystemClock.elapsedRealtime()
+            redirects.redirected(SystemClock.elapsedRealtime(), direct)
         }.isSuccess
     }
 
@@ -156,7 +170,7 @@ class HomeOverrideService : AccessibilityService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
-        runCatching { unregisterReceiver(screenOff) }
+        runCatching { unregisterReceiver(screenPower) }
         handler.removeCallbacks(onHomeHeld)
         handler.removeCallbacks(redirectLater)
         scope.cancel()
@@ -170,8 +184,6 @@ class HomeOverrideService : AccessibilityService() {
 
         /** Puts the TV to sleep; false when the service isn't turned on. */
         internal fun sleep(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) ?: false
-
-        private const val DEBOUNCE_MS = 750L
 
         /** Overlays that appear on top of other apps and shouldn't end a suspension. */
         private val TRANSIENT_PACKAGES = setOf("com.android.systemui", "android")

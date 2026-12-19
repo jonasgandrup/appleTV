@@ -5,6 +5,9 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -17,7 +20,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -25,6 +30,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -72,9 +78,29 @@ internal fun AnimateBrowse(ui: HomeScreenState) {
 }
 
 /** Keep the scroll viewport fixed. Avoid re-placing every tile as focus scrolls the column. */
-internal fun Modifier.homeScroll(scroll: HomeScroll) =
-    clipToBounds()
-        .scrollable(scroll.state, Orientation.Vertical, reverseDirection = true)
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.homeScroll(ui: HomeScreenState): Modifier {
+    val scroll = ui.scroll
+    val platform = LocalBringIntoViewSpec.current
+    // TV's pivot is right for the grid but leaves the dock partly scrolled
+    // when coming back up. Only one animator should own the return.
+    val policy = remember(ui, platform) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+                if (ui.continueHasFocus) 0f else platform.calculateScrollDistance(offset, size, containerSize)
+        }
+    }
+    LaunchedEffect(ui) {
+        snapshotFlow { ui.continueHasFocus }.collectLatest { focused ->
+            if (focused) scroll.returnToContinue()
+        }
+    }
+    return clipToBounds()
+        .scrollable(
+            scroll.state, Orientation.Vertical, overscrollEffect = null,
+            reverseDirection = true, bringIntoViewSpec = policy,
+        )
         .layout { measurable, constraints ->
             val rows = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
             val height = constraints.maxHeight
@@ -83,6 +109,7 @@ internal fun Modifier.homeScroll(scroll: HomeScroll) =
                 rows.placeWithLayer(0, 0) { translationY = -scroll.value }
             }
         }
+}
 
 /**
  * Retain the measured shelf and clock on the way down. Once invisible, leave them
@@ -130,6 +157,13 @@ internal class HomeScroll(initial: Float = 0f) {
         // scroll limit so changes to the dock or Continue Watching are automatic.
         val gridBottom = viewport + (limit - value) - bottomPadding
         return visibleGridRows(rows, stride, gridBottom, viewport)
+    }
+
+    suspend fun returnToContinue() {
+        if (value == 0f) return
+        val fraction = if (viewport > 0) value / viewport else 1f
+        val duration = browseDuration(fraction).coerceIn(165, 360)
+        state.animateScrollBy(-value, tween(duration, easing = BrowseEasing))
     }
 
     suspend fun toTop() {

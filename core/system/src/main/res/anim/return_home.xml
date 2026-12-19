@@ -5,6 +5,6 @@
         android:fromXScale="0.975" android:toXScale="1"
         android:fromYScale="0.975" android:toYScale="1"
         android:pivotX="50%" android:pivotY="65%"
-        android:duration="200" />
-    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="155" />
+        android:duration="135" />
+    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="95" />
 </set>

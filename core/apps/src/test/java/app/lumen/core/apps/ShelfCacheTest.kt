@@ -7,6 +7,14 @@ import org.junit.Test
 class ShelfCacheTest {
     private val rows = ShelfCache<Long>(10) { it }
 
+    @Test fun previewCoversVisibleArtWithoutTruncatingTheInteractiveRow() {
+        val programs = (1..10).toList()
+        assertEquals(listOf(1, 2, 3), shelfPrograms(programs, previewOnly = true))
+        assertEquals(programs, shelfPrograms(programs, previewOnly = false))
+        assertEquals(listOf(1), shelfPrograms(listOf(1), previewOnly = true))
+        assertEquals(emptyList<Int>(), shelfPrograms(emptyList<Int>(), previewOnly = true))
+    }
+
     @Test fun recentAccessProtectsAnOlderRowAndReplacementReturnsItsBudget() {
         rows.put("a", 5, rows.stamp())
         rows.put("b", 5, rows.stamp())

@@ -143,10 +143,10 @@ class TopShelfRepository(context: Context) {
     }
 
     /** [source] says what the app published for this, so a reread that finds the same can stop there. */
-    private class Entry(val art: ShelfArt?, val staleAt: Long, val complete: Boolean, val source: String?)
+    private class Entry(val art: ShelfArt?, val staleAt: Long, val complete: Boolean, val source: String?, val preview: Boolean)
 
     /** What a read found, and whether everything it asked for arrived. */
-    private class Loaded(val art: ShelfArt?, val complete: Boolean, val source: String)
+    private class Loaded(val art: ShelfArt?, val complete: Boolean, val source: String, val preview: Boolean = false)
 
     val hasPermission: Boolean
         get() = context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
@@ -154,11 +154,22 @@ class TopShelfRepository(context: Context) {
     /** The cached art for [packageName] without loading anything, or null. Safe on the main thread. */
     fun peek(packageName: String): ShelfArt? = cache[packageName]?.art
 
+    /** Only the first two posters and the edge of a third fit above the dock.
+     * Skip already known rows, including providers that publish nothing. */
+    suspend fun prefetch(packageName: String) {
+        fun known(): Boolean = cache[packageName]?.art != null ||
+            cache.fresh(packageName)?.let { SystemClock.elapsedRealtime() < it.staleAt } == true
+        if (known()) return
+        reads.getOrPut(packageName) { Mutex() }.withLock {
+            if (!known()) readShelf(packageName, previewOnly = true)
+        }
+    }
+
     suspend fun load(packageName: String): ShelfArt? {
-        cache.fresh(packageName)?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
+        cache.fresh(packageName)?.takeIf { !it.preview && SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
         // The user can reach a tile while its speculative read is still in flight.
         return reads.getOrPut(packageName) { Mutex() }.withLock {
-            cache.fresh(packageName)?.takeIf { SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
+            cache.fresh(packageName)?.takeIf { !it.preview && SystemClock.elapsedRealtime() < it.staleAt }?.let { return it.art }
             readShelf(packageName)
         }
     }
@@ -167,12 +178,12 @@ class TopShelfRepository(context: Context) {
     suspend fun refresh(packageName: String): ShelfArt? =
         reads.getOrPut(packageName) { Mutex() }.withLock { readShelf(packageName) }
 
-    private suspend fun readShelf(packageName: String): ShelfArt? {
+    private suspend fun readShelf(packageName: String, previewOnly: Boolean = false): ShelfArt? {
         return withContext(Dispatchers.IO) {
             if (!hasPermission) return@withContext null
             val stamp = cache.stamp()
             val loaded = try {
-                query(packageName)
+                query(packageName, previewOnly)
             } catch (e: CancellationException) {
                 // Focus moved on. That says nothing about the app, so nothing gets remembered.
                 throw e
@@ -195,7 +206,7 @@ class TopShelfRepository(context: Context) {
                 trustsChanges -> Long.MAX_VALUE
                 else -> now + CACHE_MS
             }
-            cache.put(packageName, Entry(art, staleAt, complete, loaded?.source), stamp)
+            cache.put(packageName, Entry(art, staleAt, complete, loaded?.source, loaded?.preview == true), stamp)
             art
         }
     }
@@ -270,16 +281,18 @@ class TopShelfRepository(context: Context) {
     private fun ShelfArt?.isWorseThan(previous: ShelfArt): Boolean =
         this == null || recommendations.size < previous.recommendations.size
 
-    private suspend fun query(packageName: String): Loaded = coroutineScope {
+    private suspend fun query(packageName: String, previewOnly: Boolean): Loaded = coroutineScope {
         val watchNext = reader.watchNext(packageName, MAX_UP_NEXT, removedPrograms)
         val preview = reader.previews(packageName, MAX_ROW)
         Log.d(TAG, "$packageName publishes ${watchNext.size} Watch Next and ${preview.size} preview programs")
         // What the user is in the middle of first, as tvOS's Up Next does, then what the app suggests.
-        val programs = (watchNext + preview).distinctBy { it.title }.take(MAX_ROW)
+        val all = (watchNext + preview).distinctBy { it.title }.take(MAX_ROW)
+        val programs = shelfPrograms(all, previewOnly)
+        val partial = programs.size < all.size
         val source = programs.joinToString("\n") { it.key }
         // Nothing has changed since last time, so there's nothing to fetch.
         val previous = cache[packageName]
-        if (previous?.complete == true && previous.source == source) return@coroutineScope Loaded(previous.art, true, source)
+        if (previous?.complete == true && !previous.preview && previous.source == source) return@coroutineScope Loaded(previous.art, true, source)
         val known = previous?.art?.recommendations.orEmpty().associateBy { it.key }
         // Only what's new is fetched: usually just the program the user was watching.
         val requests = programs.map { if (it.key in known) emptyList() else it.art }
@@ -295,10 +308,11 @@ class TopShelfRepository(context: Context) {
             tile to images.isNotEmpty()
         }
         val recommendations = results.mapNotNull { it.first }
+        Log.d(TAG, "Shelf ready $packageName preview=$partial items=${recommendations.size} reused=${programs.count { it.key in known }}")
         val complete = results.all { it.second }
         val signature = recommendations.joinToString("\n") { it.key }
         val heading = if (watchNext.any { program -> recommendations.any { it.title == program.title } }) "Up Next" else "Recommended"
-        Loaded(recommendations.takeIf { it.isNotEmpty() }?.let { ShelfArt(packageName, it, heading, signature) }, complete, source)
+        Loaded(recommendations.takeIf { it.isNotEmpty() }?.let { ShelfArt(packageName, it, heading, signature) }, complete, source, partial)
     }
 
     /** The tile for [program], or null if it has no title or its art is too small to use. */

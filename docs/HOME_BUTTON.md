@@ -37,7 +37,11 @@ it starts Atrium's home activity:
   accessibility service is exempt from Android 10+'s background-activity-start limits, so this
   works without a `BOOT_COMPLETED` receiver.
 - **Back from an app** that returns to home: same path.
-- Redirects are debounced (750 ms) so they can't loop.
+- **Wake** resumes the current app. If the stock launcher appeared during sleep and no
+  other app took its place, Atrium redirects on screen-on without a transition.
+- If Google TV wins the race after a Home tap, Atrium can retry once after 120 ms.
+  Automatic redirects are then spaced at least 750 ms apart. A new foreground app
+  cancels a pending retry.
 - **Open Google TV Home** in Settings pauses the redirect until another app comes to the
   foreground, so you can still use profile switching and other Google TV-only features.
 - **Open Atrium with Home** in Settings turns the redirect off without disabling the service.
@@ -87,9 +91,9 @@ the `pm enable` commands in the restore section of [INSTALL.md](INSTALL.md).
 
 Never run `pm uninstall` on system packages. It's much harder to undo than `disable-user`.
 
-## Not yet verified on hardware
+## Firmware-specific checks
 
-This prototype hasn't been tested on a physical Chromecast yet. Things to confirm:
+When testing on a new Chromecast or firmware version, check the following.
 
 - The package and window names the stock launcher reports on current firmware (adjust
   `StockLaunchers.packages` if they differ; `adb shell dumpsys window | grep mCurrentFocus`

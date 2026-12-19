@@ -21,6 +21,20 @@ class BrowseMotionTest {
         }
     }
 
+    @Test fun returningFromGridLandsAtTopOnceAndStops() {
+        val clock = Clock()
+        runBlocking(clock) {
+            val scroll = HomeScroll(380f)
+            scroll.resize(500, 1080)
+            scroll.returnToContinue()
+            assertEquals(0f, scroll.value, 0.001f)
+            assertTrue(clock.ms in 235L..310L)
+            val finished = clock.ms
+            scroll.returnToContinue()
+            assertEquals(finished, clock.ms)
+        }
+    }
+
     @Test fun reversingFinishesAtExactDockAndDoesNotReplay() {
         val clock = Clock()
         runBlocking(clock) {

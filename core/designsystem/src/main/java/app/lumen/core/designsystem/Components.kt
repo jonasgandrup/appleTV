@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -118,6 +119,7 @@ private val BadgeRim = Color(0x24FFFFFF)
 
 /** Quick going down, so even a short click shows; focus's own spring brings it back up. */
 private val PressSpec = tween<Float>(70, easing = FastOutSlowInEasing)
+private val TileFocusSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 710f, visibilityThreshold = 0.025f)
 private val FocusSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 480f)
 
 /**
@@ -183,17 +185,18 @@ fun AppTile(
             }
         }
     }
-    val scale by animateFloatAsState(
+    // Start focus motion in the input callback. The layer can draw it in
+    // this frame, without first recomposing the tile or changing its painter.
+    val focus = remember { Animatable(0f) }
+    val pressScale by animateFloatAsState(
         targetValue = when {
-            lifted -> LIFTED_SCALE
-            !focused || pressed -> 1f
-            else -> focusScale
+            lifted -> LIFTED_SCALE / focusScale
+            pressed -> 1f / focusScale
+            else -> 1f
         },
         animationSpec = if (pressed) PressSpec else FocusSpring,
-        label = "tileScale",
+        label = "tilePress",
     )
-    // The highlight and shadow rise together. No separate animation for the shadow.
-    val focusAlpha by animateFloatAsState(if (focused) 1f else 0f, tween(220), label = "tileFocus")
     val shape = RoundedCornerShape(LumenDimens.TileCorner)
 
     Column(modifier.width(width), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -201,8 +204,14 @@ fun AppTile(
             modifier = tileModifier
                 .size(width, height)
                 .onFocusChanged {
+                    if (focused == it.isFocused) return@onFocusChanged
                     focused = it.isFocused
-                    if (it.isFocused) {
+                    val gained = it.isFocused
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        if (gained && focus.value == 0f) focus.snapTo(0.14f)
+                        focus.animateTo(if (gained) 1f else 0f, TileFocusSpring)
+                    }
+                    if (gained) {
                         onFocused()
                     } else {
                         val motion = nudge
@@ -234,6 +243,8 @@ fun AppTile(
                 }
                 .tvClickable(onLongClick = onLongClick, onPressedChange = { pressed = it }, onClick = onClick)
                 .graphicsLayer {
+                    val focusAlpha = focus.value.coerceIn(0f, 1f)
+                    val scale = (1f + (focusScale - 1f) * focus.value) * pressScale
                     scaleX = scale
                     scaleY = scale
                     val shift = nudge?.value ?: Offset.Zero
@@ -268,7 +279,7 @@ fun AppTile(
                     )
                     onDrawWithContent {
                         drawContent()
-                        val intensity = focusAlpha
+                        val intensity = focus.value.coerceIn(0f, 1f)
                         if (intensity > 0f) drawRect(light, alpha = intensity)
                         drawGlassRim(LumenDimens.TileCorner, 0.2f + 0.7f * intensity, rim)
                     }
@@ -279,8 +290,7 @@ fun AppTile(
                 contentDescription = label,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                // Only the enlarged tile needs the more expensive resampling.
-                filterQuality = if (focused || lifted) FilterQuality.High else FilterQuality.Low,
+                filterQuality = FilterQuality.High,
             )
             // Inside the tile's layer, so it grows with focus as if it were part of the art.
             badge?.let {
@@ -294,7 +304,7 @@ fun AppTile(
                 text = label,
                 style = LumenType.Caption,
                 modifier = Modifier.graphicsLayer {
-                    alpha = focusAlpha
+                    alpha = focus.value.coerceIn(0f, 1f)
                     // Faded in place: a layer of its own would cost an offscreen pass on every frame of the fade.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 },

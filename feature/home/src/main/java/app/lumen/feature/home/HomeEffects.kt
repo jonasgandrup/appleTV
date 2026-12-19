@@ -253,14 +253,14 @@ internal fun ShelfPrefetch(viewModel: HomeViewModel, ui: HomeScreenState, apps: 
                     val moved = previous >= 0 && previous != index
                     if (moved) direction = index.compareTo(previous)
                     previous = index
-                    delay(if (moved) 340L else 1_500L)
+                    delay(if (moved) 430L else 900L)
                     // Leave room for the visible row in the artwork cache.
                     for (next in shelfOrder(apps.size, index, direction).take(2)) {
                         val app = apps[next]
                         if (viewModel.cachedShelfArt(app) != null) continue
                         ui.awaitIdleForRefresh()
                         awaitHomeFrames()
-                        viewModel.shelfArt(app)
+                        viewModel.prefetchShelf(app)
                     }
                 }
             }

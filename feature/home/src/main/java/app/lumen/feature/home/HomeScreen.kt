@@ -225,14 +225,17 @@ fun HomeScreen(
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer { translationY = (1f - below.value) * stageHeight.toPx() }
-                        .homeScroll(ui.scroll)
+                        .homeScroll(ui)
                         .padding(top = LumenDimens.SafeVertical, bottom = GridBottomPadding),
                 ) {
+                    val showContinue = continueWatching.isNotEmpty() && !editor.active
                     if (dock.isEmpty()) {
                         EmptyShelf()
                     } else {
                         AppRow(
                             apps = dock,
+                            rowFocus = ui.dockRow,
+                            below = ui.continueRow.takeIf { showContinue },
                             actions = dockActions,
                             lifted = (editor.lifted as? HomeItem.App)?.app,
                             firstTileFocus = ui.firstFocus,
@@ -250,11 +253,13 @@ fun HomeScreen(
                                 },
                         )
                     }
-                    if (continueWatching.isNotEmpty() && !editor.active) {
+                    if (showContinue) {
                         UpNextRow(
                             items = continueWatching,
                             heading = "Continue Watching",
                             firstTile = ui.continueFirstTile,
+                            rowFocus = ui.continueRow,
+                            above = ui.dockRow.takeIf { dock.isNotEmpty() },
                             onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
                             appName = { pkg -> state.appByPackage[pkg]?.label },
                             headingAlpha = { below.value },
@@ -269,6 +274,7 @@ fun HomeScreen(
                     }
                     AppGrid(
                         tiles = gridTiles,
+                        above = ui.continueRow.takeIf { showContinue },
                         scroll = if (editor.active) null else ui.scroll,
                         actions = gridActions,
                         onOpenSettings = { tile ->
