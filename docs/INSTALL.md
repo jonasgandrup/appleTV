@@ -158,7 +158,12 @@ The **Android TV performance** GitHub Actions workflow runs the JVM and Python t
 builds the R8 release APK and opens it on a fresh Android TV 14 emulator at 1080p.
 On pull requests it tests the base version first on the same emulator. Each build
 gets a warm-up, three passes at normal animation speed and a left-edge focus test.
-It sends remote keys to move along the dock, down, back up and through a mixed sequence.
+It installs 26 temporary TV apps to populate the grid, moves across the dock,
+scrolls through four rows, then uses Back to return. It launches two neighboring
+test activities with Select and verifies that Atrium regains focus after each
+return. The activities contain no app code, so this measures launcher behavior
+and excludes streaming startup. The separate Perfetto recording includes
+SurfaceFlinger FrameTimeline events for inspecting presentation timing.
 It checks that Atrium keeps window focus and records animation frames. TV listings stay off during
 timing so recommendations arriving mid-run cannot skew the comparison. The script
 then enables listings and captures a separate launch screenshot. Which programs
@@ -175,6 +180,9 @@ runner load make an absolute 60 FPS pass/fail threshold unreliable here.
 
 To reproduce on a disposable Android TV emulator, start the emulator, make it the
 only connected device, and run from the project root with Python 3.9 or newer.
+Set `ANDROID_HOME` to an SDK with platform 35 and build-tools 34.0.0, and put
+`keytool` on PATH. Use a fresh emulator each time as the test packages have a
+temporary signing key and remain on the device until it is discarded.
 
 ```sh
 python3 -m unittest discover -s tools

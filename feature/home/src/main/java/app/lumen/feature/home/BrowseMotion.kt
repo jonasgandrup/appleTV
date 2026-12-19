@@ -1,6 +1,8 @@
 package app.lumen.feature.home
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
@@ -13,6 +15,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -21,26 +24,53 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
-import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
-/** Browsing changes only these animations. Keep the focus change out of the grid's composition. */
+// A quick start with a gentle landing. For short reversals keep part of the
+// easing time, without replaying a full screen transition over a few pixels.
+private const val FULL_MOVE_MS = 420
+private val BrowseEasing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
+internal fun browseDuration(distance: Float): Int =
+    (FULL_MOVE_MS * sqrt(abs(distance).coerceAtMost(1f))).roundToInt()
+
+/** One frame clock updates the rows, shelf and backdrop together. */
 internal class BrowseMotion(below: Boolean) {
-    val position = Animatable(if (below) 1f else 0f)
-    val stage = Animatable(if (below) 0f else 1f)
-    val frost = Animatable(if (below) 1f else 0f)
+    val position = mutableFloatStateOf(if (below) 1f else 0f)
+    val stage = mutableFloatStateOf(if (below) 0f else 1f)
+    val frost = mutableFloatStateOf(if (below) 1f else 0f)
+    var running by mutableStateOf(false)
+        private set
+
+    suspend fun move(below: Boolean) {
+        val target = if (below) 1f else 0f
+        val from = position.floatValue
+        val alpha = stage.floatValue
+        val blur = frost.floatValue
+        val distance = maxOf(abs(target - from), abs(target - blur))
+        if (distance == 0f && alpha == 1f - target) return
+        val duration = browseDuration(distance).coerceAtLeast(90)
+        val fadePortion = if (below) 0.34f else 0.65f
+        running = true
+        try {
+            animate(0f, 1f, animationSpec = tween(duration, easing = LinearEasing)) { progress, _ ->
+                val t = BrowseEasing.transform(progress)
+                position.floatValue = from + (target - from) * t
+                frost.floatValue = blur + (target - blur) * t
+                val fade = FastOutSlowInEasing.transform((progress / fadePortion).coerceAtMost(1f))
+                stage.floatValue = alpha + (1f - target - alpha) * fade
+            }
+        } finally {
+            running = false
+        }
+    }
 }
 
 @Composable
 internal fun AnimateBrowse(ui: HomeScreenState) {
-    val motion = ui.motion
     val below = ui.browsingBelow
-    LaunchedEffect(below) {
-        val target = if (below) 1f else 0f
-        if (motion.position.value == target && motion.stage.value == 1f - target && motion.frost.value == target) return@LaunchedEffect
-        launch { motion.position.animateTo(target, BrowseSpec) }
-        launch { motion.stage.animateTo(1f - target, tween(if (below) 150 else 300)) }
-        motion.frost.animateTo(target, tween(450))
-    }
+    LaunchedEffect(below) { ui.motion.move(below) }
 }
 
 /** Keep the scroll viewport fixed. Avoid re-placing every tile as focus scrolls the column. */
@@ -72,7 +102,7 @@ internal fun Modifier.stageVisibility(alpha: State<Float>, placed: State<Boolean
     }
 
 /** How the rows move between the top row and what's below it. Everything that moves then shares it, so it moves as one. */
-internal val BrowseSpec = tween<Float>(500, easing = FastOutSlowInEasing)
+private val BrowseSpec = tween<Float>(FULL_MOVE_MS, easing = BrowseEasing)
 
 /** The remote still uses Compose's TV focus scroll. Only the layer reads the offset each frame. */
 @Stable

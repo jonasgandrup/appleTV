@@ -7,6 +7,8 @@ import statistics
 import subprocess
 import time
 
+from tv_fixtures import PREFIX, install_tiles
+
 APP = "app.lumen.launcher"
 LISTINGS = "android.permission.READ_TV_LISTINGS"
 APK = Path("app/build/outputs/apk/release/app-release.apk")
@@ -67,11 +69,54 @@ def exercise(out, name, keys):
 def trace_navigation(out):
     """Trace separately so Perfetto overhead stays out of the timing samples."""
     remote = "/data/misc/perfetto-traces/atrium.perfetto-trace"
-    shell(f"perfetto -o {remote} -t 8s -b 32mb sched freq am wm gfx view dalvik & "
+    config = """
+    buffers { size_kb: 32768 fill_policy: RING_BUFFER }
+    duration_ms: 10000
+    data_sources { config { name: "android.surfaceflinger.frametimeline" } }
+    data_sources { config {
+      name: "linux.ftrace"
+      ftrace_config {
+        ftrace_events: "sched/sched_switch"
+        ftrace_events: "sched/sched_wakeup"
+        atrace_categories: "gfx"
+        atrace_categories: "view"
+        atrace_categories: "wm"
+        atrace_categories: "am"
+        atrace_categories: "dalvik"
+      }
+    } }
+    """
+    shell(f"echo '{config}' | perfetto --txt -c - -o {remote} & "
           "trace=$!; sleep 1; "
-          "for key in 22 22 21 21 20 19 20 19; do input keyevent $key; sleep 0.4; done; "
-          "wait $trace")
+          "for key in 22 22 22 21 21 21 20 20 20 20 19 19 19 19; "
+          "do input keyevent $key; sleep 0.22; done; wait $trace")
     adb("pull", remote, str(out / "navigation.perfetto-trace"))
+    check_focus()
+
+
+def test_app_switch(out):
+    """Select two neighboring tiles, then resume Atrium as a remote Home redirect would."""
+    shell("input keyevent 20; sleep 1")
+    packages = []
+    for index in range(2):
+        if index:
+            shell("input keyevent 22; sleep 1")
+        shell("input keyevent 23")
+        for _ in range(20):
+            time.sleep(0.35)
+            focus = shell("dumpsys window | grep mCurrentFocus")
+            match = re.search(r"test\.atrium\.tile[0-9]+", focus)
+            if match:
+                break
+        if not match or match[0] in packages:
+            raise RuntimeError(f"Expected a different {PREFIX} activity, got {focus}")
+        packages.append(match[0])
+        result = shell(f"am start -W -n {APP}/.MainActivity")
+        (out / f"return-{index}.txt").write_text(f"From {match[0]}\n{result}\n")
+        time.sleep(1)
+        check_focus()
+        (out / f"return-{index}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    shell("input keyevent 4; sleep 1")
     check_focus()
 
 
@@ -104,7 +149,12 @@ def benchmark(label, apk):
                 (out / "below.png").write_bytes(adb("exec-out", "screencap", "-p"))
             exercise(out, f"up-{run}", "19")
             exercise(out, f"mixed-{run}", "22 22 21 21 20 19")
+            exercise(out, f"scroll-{run}", "20 20 20 20")
+            if run == 1:
+                (out / "grid.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            exercise(out, f"return-dock-{run}", "4")
         exercise(out, "left-edge", "21 21 21")
+        test_app_switch(out)
         trace_navigation(out)
         (out / "memory.txt").write_text(shell(f"dumpsys meminfo {APP}"))
         shell(f"am force-stop {APP}")
@@ -128,6 +178,7 @@ def main():
     scale = shell("settings get global animator_duration_scale")
     if scale != "null" and float(scale) != 1:
         raise RuntimeError(f"Expected normal animation speed, got {scale}")
+    install_tiles(adb)
     comparison = Path("comparison") / APK
     if comparison.exists():
         benchmark("base", comparison)

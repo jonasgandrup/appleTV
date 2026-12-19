@@ -27,6 +27,9 @@ internal class StageBlend {
     }
 }
 
+internal fun snapshotStage(previous: ImageBitmap, current: ImageBitmap, mix: Float): ImageBitmap =
+    BlendBuffer().frame(previous, current, mix, null, 0f)
+
 private class BlendBuffer {
     private val pixels = Bitmap.createBitmap(STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT, Bitmap.Config.ARGB_8888)
         .apply { setHasAlpha(false) }

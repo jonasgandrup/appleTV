@@ -233,42 +233,47 @@ internal fun Backdrop(
     var coversWallpaper by remember { mutableStateOf(false) }
     // Going back to an app shows the stage it had, rather than blurring its picture all over again.
     val recent = remember { RecentStages() }
+    var ready by remember { mutableStateOf<StageImages?>(null) }
     LaunchedEffect(preset, art, glow, accent) {
-        val first = current == null
-        // Quick presses along the dock restart this effect before anything is baked or faded.
-        if (!first) delay(BACKDROP_SETTLE_MS)
+        // Let the existing fade keep moving during the settle delay and background work.
+        if (current != null) delay(BACKDROP_SETTLE_MS)
         val key = StageKey(preset, art, glow, accent)
-        val (next, nextFrost, nextBackground) = recent[key] ?: withContext(Dispatchers.Default) {
-            // A washed-out tile has no color worth blurring; the app's own color lights the stage instead.
+        ready = recent[key] ?: withContext(Dispatchers.Default) {
             val washedOut = glow == null && art != null && isWashedOut(art)
             val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
-            // A transparent bake has nothing to frost by itself; glass falls back to the wallpaper's frost.
-            val opaque = baked.takeUnless { it.hasAlpha() }
-            // Already soft enough for the dock's glass to bend, so it needs no blur of its own.
-            val clear = opaque
-            val background = opaque?.backgroundFrosted()
-            // Starts handing the pictures to the graphics chip now, rather than on the frame that first shows them.
-            listOfNotNull(baked, background).forEach(Bitmap::prepareToDraw)
-            Triple(baked.asImageBitmap(), clear?.asImageBitmap(), background?.asImageBitmap())
+            val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()
+            baked.prepareToDraw()
+            background?.prepareToDraw()
+            StageImages(baked.asImageBitmap(), background?.asImageBitmap())
         }.also { recent[key] = it }
+    }
+
+    LaunchedEffect(ready) {
+        val images = ready ?: return@LaunchedEffect
+        val next = images.image
         val opaque = !next.hasAlpha
-        // A quick reversal can return to the same cached image before the next
-        // bake starts. Skip the self-crossfade or finish an interrupted one.
-        if (next !== current) {
-            coversWallpaper = coversWallpaper && opaque
-            previous = current
-            current = next
-            frost.previous = frost.image
-            frost.image = nextFrost
-            frost.background = nextBackground
-            frost.fade = if (first) 1f else 0f
-            if (!first) fade.snapTo(0f)
+        val outgoing = current
+        if (next === outgoing) return@LaunchedEffect
+        // At a fast second press start from the visible blend instead of
+        // jumping to the first target. The snapshot outlives the rotating buffers.
+        val old = previous
+        val from = if (old != null && outgoing != null && fade.value < 1f &&
+            !old.hasAlpha && !outgoing.hasAlpha && outgoing.width == STAGE_BLUR_WIDTH &&
+            outgoing.height == STAGE_BLUR_HEIGHT
+        ) {
+            snapshotStage(old, outgoing, fade.value)
+        } else outgoing
+        coversWallpaper = coversWallpaper && opaque
+        previous = from
+        current = next
+        frost.previous = from?.takeUnless { it.hasAlpha }
+        frost.image = next.takeIf { opaque }
+        frost.background = images.background
+        if (from != null) {
+            frost.fade = 0f
+            fade.snapTo(0f)
+            fade.animateTo(1f, tween(BACKDROP_FADE_MS)) { frost.fade = value }
         }
-        if (fade.value < 1f) {
-            val remaining = (BACKDROP_FADE_MS * (1f - fade.value)).roundToInt().coerceAtLeast(1)
-            fade.animateTo(1f, tween(remaining)) { frost.fade = value }
-        }
-        // One full-screen image per frame from here on.
         previous = null
         frost.previous = null
         coversWallpaper = opaque
@@ -432,10 +437,12 @@ private const val STAGE_MIN_GAIN = 0.35f
 private const val STAGE_MAX_GAIN = 1.8f
 private const val PHOTO_OVERLAY_WIDTH = 240
 private const val PHOTO_OVERLAY_HEIGHT = 135
-/** Short, as the GPU draws two full-screen images for as long as it runs. */
-private const val BACKDROP_FADE_MS = 350
+/** Finish near the end of the focus spring so the full scene can settle together. */
+private const val BACKDROP_FADE_MS = 280
 
-/** What a stage is baked from. Pictures count as the same only if they're the very same picture. */
+private class StageImages(val image: ImageBitmap, val background: ImageBitmap?)
+
+/** Compare art by bitmap identity. */
 private data class StageKey(val preset: GradientPreset?, val art: Bitmap?, val glow: Bitmap?, val accent: Int?)
 
 /**
@@ -443,11 +450,11 @@ private data class StageKey(val preset: GradientPreset?, val art: Bitmap?, val g
  * hundred pixels across; with the small thumbnails they were made from, a full set is about a megabyte.
  * Nothing recycles them, so one can be shown again at any time.
  */
-private class RecentStages : LinkedHashMap<StageKey, Triple<ImageBitmap, ImageBitmap?, ImageBitmap?>>(MAX_RECENT_STAGES, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StageKey, Triple<ImageBitmap, ImageBitmap?, ImageBitmap?>>?): Boolean =
+private class RecentStages : LinkedHashMap<StageKey, StageImages>(MAX_RECENT_STAGES, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StageKey, StageImages>?): Boolean =
         size > MAX_RECENT_STAGES
 }
 
 /** A top row of six, and a couple more. */
 private const val MAX_RECENT_STAGES = 8
-private const val BACKDROP_SETTLE_MS = 150L
+private const val BACKDROP_SETTLE_MS = 110L

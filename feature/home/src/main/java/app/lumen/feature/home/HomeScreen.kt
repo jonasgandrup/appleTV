@@ -181,8 +181,8 @@ fun HomeScreen(
             val stageHeight = maxHeight - ShelfAreaHeight - LumenDimens.SafeVertical
             val motion = ui.motion
             AnimateBrowse(ui)
-            val below = motion.position.asState()
-            val stageAlpha = motion.stage.asState()
+            val below = motion.position
+            val stageAlpha = motion.stage
             // Prepare the shelf as soon as focus returns, before the first visible
             // fade frame. On the way down it stays placed through the last frame.
             val placeStage = remember(ui) { derivedStateOf { !ui.browsingBelow || stageAlpha.value > 0f } }
@@ -192,7 +192,7 @@ fun HomeScreen(
                 wallpaper = state.settings.wallpaper,
                 ambient = state.settings.ambientBackdrop,
                 glow = stageGlow,
-                below = motion.frost.asState(),
+                below = motion.frost,
                 frost = ui.liveFrost,
             )
 

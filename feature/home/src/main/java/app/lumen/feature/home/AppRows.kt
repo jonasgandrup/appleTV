@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Bundle
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -35,12 +35,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -49,6 +47,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutAwareModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -197,19 +200,19 @@ internal fun AppGrid(
                             app = tile.item.app,
                             actions = actions,
                             lifted = tile.key == lifted?.key,
-                            modifier = Modifier.animatePlacement(),
+                            modifier = TilePlacement,
                             tileModifier = first,
                         )
                         is GridTile.Folder -> FolderTile(
                             folder = tile.item,
                             actions = actions,
                             lifted = tile.key == lifted?.key,
-                            modifier = Modifier.animatePlacement(),
+                            modifier = TilePlacement,
                             tileModifier = first,
                         )
                         GridTile.Settings -> SettingsTile(
                             onClick = onOpenSettings,
-                            modifier = Modifier.animatePlacement(),
+                            modifier = TilePlacement,
                             tileModifier = if (settingsFocus != null) first.focusRequester(settingsFocus) else first,
                         )
                     }
@@ -238,24 +241,41 @@ private val TileSlide = spring(dampingRatio = 0.85f, stiffness = Spring.Stiffnes
  * Slides this element from where it was last placed to where it's placed now, so tiles glide into
  * their new spots when the grid is rearranged instead of jumping.
  */
-private fun Modifier.animatePlacement(): Modifier = composed {
-    val scope = rememberCoroutineScope()
-    var target by remember { mutableStateOf<IntOffset?>(null) }
-    val offset = remember { Animatable(IntOffset.Zero, IntOffset.VectorConverter) }
-    this
-        .onPlaced { coordinates ->
-            val placed = coordinates.positionInParent().round()
-            val previous = target
-            target = placed
-            // Start from where it was showing: its old place plus whatever slide was in progress.
-            if (previous != null && previous != placed) {
-                scope.launch {
-                    offset.snapTo(previous - placed + offset.value)
-                    offset.animateTo(IntOffset.Zero, TileSlide)
-                }
+private object TilePlacement : ModifierNodeElement<TilePlacementNode>() {
+    override fun create() = TilePlacementNode()
+    override fun update(node: TilePlacementNode) = Unit
+    override fun equals(other: Any?) = this === other
+    override fun hashCode() = javaClass.hashCode()
+}
+
+private class TilePlacementNode : Modifier.Node(), LayoutModifierNode, LayoutAwareModifierNode {
+    private var target: IntOffset? = null
+    // A scroll moves the entire grid. Only an actual reorder needs an animation.
+    private var slide by mutableStateOf<Animatable<IntOffset, AnimationVector2D>?>(null)
+
+    override fun onPlaced(coordinates: LayoutCoordinates) {
+        val placed = coordinates.positionInParent().round()
+        val previous = target
+        target = placed
+        if (previous == null || previous == placed) return
+        val motion = slide ?: Animatable(IntOffset.Zero, IntOffset.VectorConverter).also { slide = it }
+        coroutineScope.launch {
+            motion.snapTo(previous - placed + motion.value)
+            motion.animateTo(IntOffset.Zero, TileSlide)
+        }
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints) =
+        measurable.measure(constraints).let { child ->
+            layout(child.width, child.height) {
+                child.placeRelative(slide?.value ?: IntOffset.Zero)
             }
         }
-        .offset { offset.value }
+
+    override fun onDetach() {
+        target = null
+        slide = null
+    }
 }
 
 @Composable
