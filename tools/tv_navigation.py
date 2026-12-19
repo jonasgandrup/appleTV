@@ -8,6 +8,7 @@ import subprocess
 import time
 
 APP = "app.lumen.launcher"
+LISTINGS = "android.permission.READ_TV_LISTINGS"
 APK = Path("app/build/outputs/apk/release/app-release.apk")
 
 
@@ -79,16 +80,20 @@ def benchmark(label, apk):
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.md").write_text(
         f"### {label} · Android TV emulator · HWUI frame duration (ms)\n"
-        "Recent frames per scenario, including CPU and GPU work. These are not display FPS.\n\n"
+        "Listings off. Recent frames per scenario, including CPU and GPU work. These are not display FPS.\n\n"
         "| Scenario | Frames | Median | p95 | Worst | Over 16.67 ms |\n"
         "|---|---:|---:|---:|---:|---:|\n"
     )
     try:
-        print(adb("install", "-r", "-g", str(apk)).decode())
+        print(adb("install", "-r", str(apk)).decode())
+        # The TV provider can publish a shelf halfway through one build's run.
+        # Hold listings off for the comparison, then check live content separately.
+        shell(f"pm revoke {APP} {LISTINGS}")
+        shell(f"pm set-permission-flags {APP} {LISTINGS} user-fixed")
         print(shell(f"am start -W -n {APP}/.MainActivity"))
         time.sleep(6)
         check_focus()
-        # Warm the shelf images and scroll paths before comparing releases.
+        # Warm the dock backdrops and scroll paths before comparing releases.
         shell("for key in 22 22 21 21 20 19; do input keyevent $key; sleep 0.8; done; sleep 5")
         check_focus()
         (out / "home.png").write_bytes(adb("exec-out", "screencap", "-p"))
@@ -102,6 +107,13 @@ def benchmark(label, apk):
         exercise(out, "left-edge", "21 21 21")
         trace_navigation(out)
         (out / "memory.txt").write_text(shell(f"dumpsys meminfo {APP}"))
+        shell(f"am force-stop {APP}")
+        shell(f"pm clear-permission-flags {APP} {LISTINGS} user-fixed")
+        shell(f"pm grant {APP} {LISTINGS}")
+        shell(f"am start -W -n {APP}/.MainActivity")
+        time.sleep(8)
+        check_focus()
+        (out / "listings-enabled.png").write_bytes(adb("exec-out", "screencap", "-p"))
     finally:
         (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
         (out / "crashes.txt").write_text(shell("logcat -b crash -d"))

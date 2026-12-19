@@ -157,15 +157,18 @@ Dependencies only point inward: features depend on `core/*`; `core` modules don'
 The **Android TV performance** GitHub Actions workflow runs the JVM and Python tests,
 builds the R8 release APK and opens it on a fresh Android TV 14 emulator at 1080p.
 On pull requests it tests the base version first on the same emulator. Each build
-gets a warm-up, three passes at normal animation speed and a left-edge focus test. It sends remote keys to move along the dock, down, back up and through a mixed sequence.
-It checks that Atrium keeps window focus and records animation frames. The installed
-apps and programs come from the emulator. A clean image can go straight from the dock
-to the grid without Continue Watching.
+gets a warm-up, three passes at normal animation speed and a left-edge focus test.
+It sends remote keys to move along the dock, down, back up and through a mixed sequence.
+It checks that Atrium keeps window focus and records animation frames. TV listings stay off during
+timing so recommendations arriving mid-run cannot skew the comparison. The script
+then enables listings and captures a separate launch screenshot. Which programs
+appear depends on the emulator's TV provider. Continue Watching is unmeasured.
 
 Open the workflow run's summary for the timing table. The `tv-performance` artifact
 retains screenshots, raw `gfxinfo` data, memory statistics, crash logs and unit test
 reports for seven days. Open the separate navigation trace in Perfetto to inspect
-thread scheduling, rendering and garbage collection during a sequence of remote presses. The summary measures time from intended vsync to frame
+thread scheduling, rendering and garbage collection during a sequence of remote presses.
+The summary measures time from intended vsync to frame
 completion. Pipelining can make this longer than one refresh even when the display
 keeps up. Compare repeated runs of the same scenario. Software graphics and shared
 runner load make an absolute 60 FPS pass/fail threshold unreliable here.
