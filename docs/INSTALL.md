@@ -256,8 +256,16 @@ results. A real Chromecast has a different GPU and display pipeline.
 
 The CPU table uses scheduler events within those same first and last presentations.
 It divides each thread's running time by the interval count. This helps separate
-UI work from the software renderer. Neither number is a frame duration. The
-screenshot table compares exact PNG files for the first grid row, deep scroll
+UI work from the software renderer. Neither number is a frame duration.
+
+On the Android TV emulator the rendering table also reports OpenGL draw calls,
+the combined area of layers redrawn and time inside `rcCreateSyncKHR encode`.
+These are averages per HWUI draw, including frames that never reached the
+display. A cached texture can be drawn without rebuilding it. Layer area only
+counts rebuilds and does not measure total GPU work. Driver sync is elapsed
+time and can overlap other work. Do not add it to CPU time.
+
+The screenshot table compares exact PNG files for the first grid row, deep scroll
 and both app returns. A difference calls for inspecting the artifact, since the
 emulator can also capture an animation before it settles. Home's live clock and
 provider content are excluded.

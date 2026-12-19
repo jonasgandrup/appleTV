@@ -182,7 +182,10 @@ def test_removal(out):
 
 def poster_reads(log, marker):
     before, found, updates = log.rpartition(marker)
-    if not found or "Poster read" not in before:
+    # Logcat spans both installs. Only this build's initial loads establish
+    # that the probe is working before a possible zero-read refresh.
+    _, calibrated, initial = before.rpartition(marker.replace("start-", "load-"))
+    if not found or not calibrated or "Poster read" not in initial:
         raise RuntimeError("Missing poster read calibration or start marker")
     if "Updated advance rows=6" not in updates or "Updated reset rows=6" not in updates:
         raise RuntimeError("Both updates must affect six programs")
@@ -332,6 +335,7 @@ def benchmark(label, apk):
         (out / "memory.txt").write_text(shell(f"dumpsys meminfo {APP}"))
         shell(f"am force-stop {APP}")
         shell(f"pm clear-permission-flags {APP} {LISTINGS} user-fixed")
+        shell(f"log -p i -t AtriumFixture load-{label}")
         shell(f"pm grant {APP} {LISTINGS}")
         shell(f"am start -W -n {APP}/.MainActivity")
         time.sleep(8)

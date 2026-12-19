@@ -2,6 +2,7 @@
 import csv
 from collections import defaultdict
 import os
+import re
 from pathlib import Path
 import statistics
 import subprocess
@@ -47,6 +48,42 @@ def cpu_cost(processor, trace, start, end, intervals):
     cost = {row["role"]: int(row["running_ns"]) / 1e6 / intervals
             for row in csv.DictReader(data.splitlines())}
     return cost["ui"], cost["renderer"]
+
+
+def render_work(processor, trace):
+    """Count work submitted by HWUI, including draws the display later drops."""
+    query = """
+    SELECT s.name, count(*) AS calls, sum(s.dur) AS elapsed_ns
+    FROM slice s JOIN thread_track ON thread_track.id = s.track_id
+    JOIN thread USING (utid) JOIN process USING (upid)
+    WHERE process.name = 'app.lumen.launcher' AND thread.name = 'RenderThread'
+      AND s.dur > 0 AND s.ts >= trace_start() + 1000000000
+      AND (s.name GLOB 'Drawing *' OR s.name GLOB 'glDraw* encode'
+           OR s.name GLOB 'drawLayer *' OR s.name = 'rcCreateSyncKHR encode')
+    GROUP BY s.name
+    """
+    data = subprocess.check_output(
+        [processor, "query", "--format", "csv", trace, query], text=True, timeout=60
+    )
+    return render_cost(csv.DictReader(data.splitlines()))
+
+
+def render_cost(rows):
+    frames = calls = pixels = sync_ns = 0
+    for row in rows:
+        name, count = row["name"], int(row["calls"])
+        if name.startswith("Drawing "):
+            frames += count
+        elif name.startswith("glDraw"):
+            calls += count
+        elif name == "rcCreateSyncKHR encode":
+            sync_ns += int(row["elapsed_ns"])
+        elif size := re.search(r"^drawLayer .* (\d+(?:\.\d+)?) x (\d+(?:\.\d+)?)$", name):
+            pixels += count * float(size[1]) * float(size[2])
+    # Different graphics backends may omit the emulator-specific trace events.
+    if not frames or not calls or not sync_ns:
+        return None
+    return calls / frames, pixels / frames / 1000, sync_ns / 1e6 / frames
 
 
 def refresh_cpu(processor, trace):
@@ -105,6 +142,11 @@ def main(processor):
            "Average scheduled time in milliseconds over the same window. "
            "Threads can overlap. Renderer time includes the emulator graphics driver.", "",
            "| Build | UI thread | RenderThread |", "|---|---:|---:|"]
+    work = ["", "### Rendering work per HWUI frame", "",
+            "Includes unpresented frames. Layer area counts recorded texture dimensions, "
+            "not actual pixels shaded. Sync is elapsed time inside the emulator graphics driver.", "",
+            "| Build | GL draws | Layer area (kpx) | Sync (ms) |", "|---|---:|---:|---:|"]
+    render_rows = []
     trials = defaultdict(list)
     traces = sorted(results.glob("*/navigation*.perfetto-trace"), key=lambda t: (t.parent, len(t.name), t.name))
     if not traces:
@@ -122,8 +164,14 @@ def main(processor):
         ui, renderer = cpu_cost(processor, trace, values[0], values[-1], count)
         cpu.append(f"| {label} | {ui:.2f} | {renderer:.2f} |")
         trials[trace.parent.name].append((fps, median, p95, ui, renderer))
+        cost = render_work(processor, trace)
+        if cost:
+            draws, area, sync = cost
+            render_rows.append(f"| {label} | {draws:.1f} | {area:.1f} | {sync:.2f} |")
     lines.extend(cpu)
     lines.extend(compare_trials(trials))
+    if render_rows:
+        lines.extend(work + render_rows)
     updates = sorted(results.glob("*/refresh.perfetto-trace"))
     if updates:
         lines.extend(["", "### Playback updates", "",

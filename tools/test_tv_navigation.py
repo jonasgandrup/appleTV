@@ -33,6 +33,19 @@ Flags,IntendedVsync,FrameCompleted,
 
 
 class PresentationTest(unittest.TestCase):
+    def test_render_cost_counts_repeated_layers_and_ignores_missing_driver_data(self):
+        from display_pacing import render_cost
+        rows = [
+            {"name": "Drawing 123", "calls": "2"},
+            {"name": "glDrawArrays encode", "calls": "9"},
+            {"name": "glDrawElementsOffset encode", "calls": "1"},
+            {"name": "drawLayer [graphicsLayer] 300.0 x 100.0", "calls": "3"},
+            {"name": "drawLayer [graphicsLayer] 100 x 100", "calls": "1"},
+        ]
+        self.assertIsNone(render_cost(rows))
+        rows.append({"name": "rcCreateSyncKHR encode", "calls": "2", "elapsed_ns": "3000000"})
+        self.assertEqual((5.0, 50.0, 1.5), render_cost(rows))
+
     def test_trial_medians_include_slow_runs_and_preserve_change_direction(self):
         from display_pacing import compare_trials
         base = [(20, 50, 60, 2, 30)] * 3
@@ -101,10 +114,10 @@ class DockTimingTest(unittest.TestCase):
 class ProgramNavigationTest(unittest.TestCase):
     def test_poster_counts_require_real_updates_and_a_working_probe(self):
         from tv_navigation import poster_reads
-        log = "Poster read 1\nstart-base\nUpdated advance rows=6\nUpdated reset rows=6\n"
+        log = "load-base\nPoster read 1\nstart-base\nUpdated advance rows=6\nUpdated reset rows=6\n"
         self.assertEqual(0, poster_reads(log, "start-base"))
         self.assertEqual(2, poster_reads(log + "Poster read 1\nPoster read 2", "start-base"))
-        for bad in (log[14:], log.replace("rows=6", "rows=0"), log.replace("start-base", "old")):
+        for bad in ("Poster read 1\n" + log.replace("Poster read 1", ""), log[14:], log.replace("rows=6", "rows=0"), log.replace("start-base", "old")):
             with self.assertRaises(RuntimeError):
                 poster_reads(bad, "start-base")
 
