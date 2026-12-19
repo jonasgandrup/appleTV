@@ -30,3 +30,10 @@ Flags,IntendedVsync,FrameCompleted,
 
     def test_no_render_data(self):
         self.assertEqual(list(frame_times("No process found")), [])
+
+
+class PresentationTest(unittest.TestCase):
+    def test_long_stalls_are_included_in_rate_and_worst_gap(self):
+        from display_pacing import pacing
+        count, fps, median, _, worst = pacing([0, 20_000_000, 40_000_000, 500_000_000])
+        self.assertEqual((count, fps, median, worst), (3, 6.0, 20.0, 460.0))

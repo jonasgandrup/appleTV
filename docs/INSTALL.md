@@ -194,3 +194,20 @@ For a presentation-time check on a Chromecast with Continue Watching populated,
 open Atrium, focus the first dock tile, then leave the remote untouched and run
 `python3 tools/measure_vertical.py SERIAL --runs 5`. This uses SurfaceFlinger
 timestamps and reports frame gaps against the actual refresh period.
+
+### Frame pacing and compilation
+
+The release includes Atrium-specific Android Runtime baseline profile rules in
+`app/src/main/baseline-prof.txt`. Android can precompile startup, input and
+rendering code during idle optimization. CI explicitly installs each build's
+profile and runs `speed-profile` compilation on the emulator before testing.
+
+The **Display pacing** table uses the separate rapid-navigation Perfetto trace.
+It joins Atrium surface frames to the display frames that presented them, excludes
+the initial one-second wait and counts each presentation once. FPS is the number
+of intervals divided by elapsed time, including stalls between the first and last
+frame. This workload includes pauses between remote presses. Inspect
+`presented.csv` for timestamps or run `python3 tools/display_pacing.py /path/to/trace_processor_shell`
+from a directory containing the extracted `tv-results` folder. CI uses Perfetto
+v60.0. Use the same emulator, graphics backend and input sequence when comparing
+results. A real Chromecast has a different GPU and display pipeline.

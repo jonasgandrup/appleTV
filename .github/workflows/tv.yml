@@ -53,6 +53,13 @@ jobs:
           profile: tv_1080p
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: python3 tools/tv_navigation.py
+      - name: Measure display pacing with Perfetto
+        run: |
+          processor="$RUNNER_TEMP/trace_processor_shell"
+          curl -fsSL --retry 3 https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/linux-amd64/trace_processor_shell -o "$processor"
+          echo "57f1f64decc7be0b8251d9ad15e2917efbb737c0ca7b320ad3211a419f3f20cf  $processor" | sha256sum --check
+          chmod +x "$processor"
+          python3 tools/display_pacing.py "$processor"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

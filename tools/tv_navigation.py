@@ -73,6 +73,7 @@ def trace_navigation(out):
     buffers { size_kb: 32768 fill_policy: RING_BUFFER }
     duration_ms: 10000
     data_sources { config { name: "android.surfaceflinger.frametimeline" } }
+    data_sources { config { name: "linux.process_stats" process_stats_config { scan_all_processes_on_start: true } } }
     data_sources { config {
       name: "linux.ftrace"
       ftrace_config {
@@ -135,6 +136,17 @@ def benchmark(label, apk):
         # Hold listings off for the comparison, then check live content separately.
         shell(f"pm revoke {APP} {LISTINGS}")
         shell(f"pm set-permission-flags {APP} {LISTINGS} user-fixed")
+        # Sideloaded apps normally wait for idle dexopt. Exercise the embedded
+        # baseline profile on both builds before collecting any timed frames.
+        profile = shell(f"am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE "
+                        f"-n {APP}/androidx.profileinstaller.ProfileInstallReceiver")
+        if not re.search(r"result=1\b", profile):
+            raise RuntimeError(f"Profile installation failed: {profile}")
+        shell(f"am force-stop {APP}")
+        compiled = shell(f"cmd package compile -f -m speed-profile {APP}")
+        (out / "compilation.txt").write_text(profile + "\n" + compiled)
+        if "Success" not in compiled:
+            raise RuntimeError(compiled)
         print(shell(f"am start -W -n {APP}/.MainActivity"))
         time.sleep(6)
         check_focus()

@@ -1,0 +1,21 @@
+# Launcher startup and return to the existing home activity.
+Lapp/lumen/launcher/MainActivity;
+HSPLapp/lumen/launcher/MainActivity;->**(**)**
+HSPLapp/lumen/launcher/LumenAppKt**;->**(**)**
+HSPLapp/lumen/feature/home/HomeScreenKt**;->**(**)**
+HSPLapp/lumen/feature/home/AppRowsKt**;->**(**)**
+HSPLapp/lumen/core/designsystem/ComponentsKt;->AppTile**(**)**
+
+# D-pad input, scrolling, focus, artwork and glass rendering.
+HPLapp/lumen/feature/home/HomeScreenState;->**(**)**
+HPLapp/lumen/feature/home/BrowseMotion**;->**(**)**
+HPLapp/lumen/feature/home/HomeScroll**;->**(**)**
+HPLapp/lumen/feature/home/TilePlacementNode**;->**(**)**
+HPLapp/lumen/feature/home/UpNextRowKt**;->**(**)**
+HPLapp/lumen/feature/home/HeroKt**;->**(**)**
+HPLapp/lumen/feature/home/StageBlend;->**(**)**
+HPLapp/lumen/feature/home/BlendBuffer;->**(**)**
+HPLapp/lumen/core/designsystem/TvClickableNode**;->**(**)**
+HPLapp/lumen/core/designsystem/LiquidGlassNode**;->**(**)**
+HPLapp/lumen/core/designsystem/GlassLens;->**(**)**
+HPLapp/lumen/core/designsystem/PixelBlurKt;->**(**)**
