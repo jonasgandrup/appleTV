@@ -213,13 +213,15 @@ private class LiquidGlassNode(
         val backdrop = (live ?: fixedBackdrop)?.takeIf { window != IntSize.Zero }
         val fade = if (live != null && backdrop != null) frost.fade else 1f
         val previous = frost?.previous?.takeIf { fade < 1f && backdrop != null }
-        // A 160x90 background needs far fewer samples than the app artwork.
-        // Only the soft lens moves through this layer. The rim and tiles stay
-        // at display resolution, and a stopped dock reuses its full-size layer.
+        // In a dock fade, blending two full-width glass layers can cost more
+        // than drawing the rest of the UI. Blend at the lens resolution while
+        // the sample changes. Keep the rim sharp and restore the exact resting
+        // image once, after the fade and vertical movement have both ended.
         if (clear && tint == LumenColors.GlassTintClear && backdrop != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frost != null && frost.dockMoving()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frost != null &&
+            (previous != null || frost.dockMoving())
         ) {
-            drawMovingDock(shape, backdrop, previous, fade)
+            drawAnimatedDock(shape, backdrop, previous, fade)
             drawContent()
             return
         }
@@ -249,7 +251,7 @@ private class LiquidGlassNode(
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun DrawScope.drawMovingDock(shape: GlassShape, backdrop: ImageBitmap, previous: ImageBitmap?, fade: Float) {
+    private fun DrawScope.drawAnimatedDock(shape: GlassShape, backdrop: ImageBitmap, previous: ImageBitmap?, fade: Float) {
         val lens = movingLens ?: requireGraphicsContext().createGraphicsLayer().apply {
             compositingStrategy = CompositingStrategy.Offscreen
             pivotOffset = Offset.Zero

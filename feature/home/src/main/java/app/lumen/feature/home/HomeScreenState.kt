@@ -68,7 +68,9 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     val editor = HomeEditor()
     val motion = BrowseMotion(browsingBelow)
     private val navigating get() = motion.running || scroll.state.isScrollInProgress
-    val liveFrost = LiveFrost { navigating }
+    // Horizontal focus can start a bring-into-view operation with no
+    // vertical displacement. Keep the cached glass in that case.
+    val liveFrost = LiveFrost { motion.running || (scroll.state.isScrollInProgress && scroll.value > 0f) }
 
     suspend fun awaitIdleForRefresh() = awaitNavigationIdle { navigating }
 
