@@ -193,7 +193,6 @@ fun HomeScreen(
                 ambient = state.settings.ambientBackdrop,
                 glow = stageGlow,
                 below = below,
-                stages = ui.stages,
                 frost = ui.liveFrost,
             )
 
@@ -314,7 +313,6 @@ private fun StageBackdrop(
     glow: State<Bitmap?>,
     below: State<Float>,
     frost: LiveFrost,
-    stages: StageCache,
 ) {
     Backdrop(
         wallpaper = wallpaper,
@@ -322,7 +320,6 @@ private fun StageBackdrop(
         glow = glow.value,
         below = below,
         frost = frost,
-        stages = stages,
     )
 }
 

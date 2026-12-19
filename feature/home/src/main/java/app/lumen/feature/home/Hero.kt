@@ -62,9 +62,7 @@ import app.lumen.core.settings.Wallpaper
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -224,51 +222,61 @@ internal fun Backdrop(
     glow: Bitmap?,
     below: State<Float>,
     frost: LiveFrost,
-    stages: StageCache,
 ) {
+    val preset = (wallpaper as? Wallpaper.Gradient)?.preset
+    val art = app?.art
+    val accent = app?.accentColor
     var current by remember { mutableStateOf<ImageBitmap?>(null) }
     var previous by remember { mutableStateOf<ImageBitmap?>(null) }
     val fade = remember { Animatable(1f) }
     // True while an opaque bake hides a photo wallpaper completely, so it needn't be drawn.
     var coversWallpaper by remember { mutableStateOf(false) }
-    // Hand the new image directly to the animation coroutine. Waiting for
-    // recomposition here previously added a frame even for a cached stage.
-    val ready = remember { MutableStateFlow<StageImages?>(null) }
-    LaunchedEffect(wallpaper, app?.art, glow, app?.accentColor) {
+    // Going back to an app shows the stage it had, rather than blurring its picture all over again.
+    val recent = remember { RecentStages() }
+    var ready by remember { mutableStateOf<StageImages?>(null) }
+    LaunchedEffect(preset, art, glow, accent) {
+        // Let the existing fade keep moving during the settle delay and background work.
         if (current != null) delay(BACKDROP_SETTLE_MS)
-        ready.value = stages.prepare(wallpaper, app, glow)
+        val key = StageKey(preset, art, glow, accent)
+        ready = recent[key] ?: withContext(Dispatchers.Default) {
+            val washedOut = glow == null && art != null && isWashedOut(art)
+            val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
+            val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()
+            baked.prepareToDraw()
+            background?.prepareToDraw()
+            StageImages(baked.asImageBitmap(), background?.asImageBitmap())
+        }.also { recent[key] = it }
     }
 
     LaunchedEffect(ready) {
-        ready.filterNotNull().collectLatest { images ->
-            val next = images.image
-            val opaque = !next.hasAlpha
-            val outgoing = current
-            if (next === outgoing) return@collectLatest
-            // At a fast second press start from the visible blend instead of
-            // jumping to the first target. The snapshot outlives the rotating buffers.
-            val old = previous
-            val from = if (old != null && outgoing != null && fade.value < 1f &&
-                !old.hasAlpha && !outgoing.hasAlpha && outgoing.width == STAGE_BLUR_WIDTH &&
-                outgoing.height == STAGE_BLUR_HEIGHT
-            ) {
-                snapshotStage(old, outgoing, fade.value)
-            } else outgoing
-            coversWallpaper = coversWallpaper && opaque
-            previous = from
-            current = next
-            frost.previous = from?.takeUnless { it.hasAlpha }
-            frost.image = next.takeIf { opaque }
-            frost.background = images.background
-            if (from != null) {
-                frost.fade = 0f
-                fade.snapTo(0f)
-                fade.animateTo(1f, tween(BACKDROP_FADE_MS)) { frost.fade = value }
-            }
-            previous = null
-            frost.previous = null
-            coversWallpaper = opaque
+        val images = ready ?: return@LaunchedEffect
+        val next = images.image
+        val opaque = !next.hasAlpha
+        val outgoing = current
+        if (next === outgoing) return@LaunchedEffect
+        // At a fast second press start from the visible blend instead of
+        // jumping to the first target. The snapshot outlives the rotating buffers.
+        val old = previous
+        val from = if (old != null && outgoing != null && fade.value < 1f &&
+            !old.hasAlpha && !outgoing.hasAlpha && outgoing.width == STAGE_BLUR_WIDTH &&
+            outgoing.height == STAGE_BLUR_HEIGHT
+        ) {
+            snapshotStage(old, outgoing, fade.value)
+        } else outgoing
+        coversWallpaper = coversWallpaper && opaque
+        previous = from
+        current = next
+        frost.previous = from?.takeUnless { it.hasAlpha }
+        frost.image = next.takeIf { opaque }
+        frost.background = images.background
+        if (from != null) {
+            frost.fade = 0f
+            fade.snapTo(0f)
+            fade.animateTo(1f, tween(BACKDROP_FADE_MS)) { frost.fade = value }
         }
+        previous = null
+        frost.previous = null
+        coversWallpaper = opaque
     }
 
     // Crossfade the small blurred images at source resolution. Only the result needs
@@ -432,7 +440,7 @@ private const val PHOTO_OVERLAY_HEIGHT = 135
 /** Finish near the end of the focus spring so the full scene can settle together. */
 private const val BACKDROP_FADE_MS = 280
 
-internal class StageImages(val image: ImageBitmap, val background: ImageBitmap?)
+private class StageImages(val image: ImageBitmap, val background: ImageBitmap?)
 
 /** Compare art by bitmap identity. */
 private data class StageKey(val preset: GradientPreset?, val art: Bitmap?, val glow: Bitmap?, val accent: Int?)
@@ -442,31 +450,9 @@ private data class StageKey(val preset: GradientPreset?, val art: Bitmap?, val g
  * hundred pixels across; with the small thumbnails they were made from, a full set is about a megabyte.
  * Nothing recycles them, so one can be shown again at any time.
  */
-internal class StageCache {
-    private val recent = object : LinkedHashMap<StageKey, StageImages>(MAX_RECENT_STAGES, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StageKey, StageImages>?) =
-            size > MAX_RECENT_STAGES
-    }
-
-    // Both callers run on Main. Only bitmap work leaves the UI thread, so
-    // cancelling speculative work cannot publish a stale entry after a move.
-    suspend fun prepare(wallpaper: Wallpaper, app: AppInfo?, glow: Bitmap?): StageImages {
-        val preset = (wallpaper as? Wallpaper.Gradient)?.preset
-        val art = app?.art
-        val accent = app?.accentColor
-        val key = StageKey(preset, art, glow, accent)
-        recent[key]?.let { return it }
-        val images = withContext(Dispatchers.Default) {
-            val washedOut = glow == null && art != null && isWashedOut(art)
-            val wash = if (washedOut) accent?.let(::accentWash) else null
-            val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, wash)
-            val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()
-            baked.prepareToDraw()
-            background?.prepareToDraw()
-            StageImages(baked.asImageBitmap(), background?.asImageBitmap())
-        }
-        return recent.getOrPut(key) { images }
-    }
+private class RecentStages : LinkedHashMap<StageKey, StageImages>(MAX_RECENT_STAGES, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<StageKey, StageImages>?): Boolean =
+        size > MAX_RECENT_STAGES
 }
 
 /** A top row of six, and a couple more. */

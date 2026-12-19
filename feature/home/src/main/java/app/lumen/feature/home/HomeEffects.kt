@@ -257,11 +257,10 @@ internal fun ShelfPrefetch(viewModel: HomeViewModel, ui: HomeScreenState, apps: 
                     // Leave room for the visible row in the artwork cache.
                     for (next in shelfOrder(apps.size, index, direction).take(2)) {
                         val app = apps[next]
+                        if (viewModel.cachedShelfArt(app) != null) continue
                         ui.awaitIdleForRefresh()
                         awaitHomeFrames()
-                        val shelf = viewModel.cachedShelfArt(app) ?: viewModel.shelfArt(app)
-                        val glow = shelf?.recommendations?.firstOrNull()?.glow
-                        ui.stages.prepare(viewModel.state.value.settings.wallpaper, app, glow)
+                        viewModel.shelfArt(app)
                     }
                 }
             }
