@@ -108,8 +108,6 @@ private val ShelfGlassOutset = 20.dp
 @Composable
 internal fun AppRow(
     apps: List<AppInfo>,
-    rowFocus: FocusRequester,
-    below: FocusRequester?,
     actions: TileActions,
     modifier: Modifier = Modifier,
     lifted: AppInfo? = null,
@@ -139,7 +137,7 @@ internal fun AppRow(
                 .liquidGlass(LumenDimens.GlassCorner, tint = LumenColors.GlassTintClear, clear = true),
         )
         LazyRow(
-            modifier = Modifier.fillMaxWidth().focusRequester(rowFocus).focusRestorer(),
+            modifier = Modifier.fillMaxWidth().focusRestorer(),
             contentPadding = PaddingValues(horizontal = LumenDimens.SafeHorizontal, vertical = LumenDimens.DockInset),
             horizontalArrangement = Arrangement.spacedBy(LumenDimens.TileSpacing),
         ) {
@@ -152,7 +150,6 @@ internal fun AppRow(
                     showLabel = false,
                     modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = TileSlide),
                     tileModifier = first.focusProperties {
-                        if (below != null) down = below
                         // Only link visible neighbors. Narrow displays need lazy focus search.
                         if (fits) {
                             apps.getOrNull(index - 1)?.let { start = actions.focusFor(it.packageName) }
