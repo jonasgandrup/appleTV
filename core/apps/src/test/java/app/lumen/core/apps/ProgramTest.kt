@@ -36,6 +36,13 @@ class ProgramTest {
         assertNull(episodeLabel(" ", null))
     }
 
+    @Test fun normalizesPrefixedNumbersAndFallsBackToEpisodeNames() {
+        assertEquals("S2, E3", episodeLabel("Season 02", "Ep. 003", "Pilot"))
+        assertEquals("S1, Pilot", episodeLabel("S01", null, " Pilot "))
+        assertEquals("E0", episodeLabel(null, "000"))
+        assertEquals("S02, E03@2400", legacyPlace("02", "03", 2400))
+    }
+
     @Test fun roundsUpPartialMinutesWithoutOverflow() {
         assertEquals("1 min", lengthLabel(1L))
         assertEquals("1 hr", lengthLabel(3_600_000L))

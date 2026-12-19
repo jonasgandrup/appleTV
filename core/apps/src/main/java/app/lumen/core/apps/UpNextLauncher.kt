@@ -21,12 +21,12 @@ private fun openProgram(context: Context, packageName: String, intentUri: String
             Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
                 // An app's row only opens that app: never another app, nor Atrium itself.
                 if (component?.packageName != packageName) component = null
-                setPackage(packageName)
                 selector = null
+                setPackage(packageName)
                 flags = flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION).inv()
             }
         } catch (e: URISyntaxException) {
-            Log.w(TAG, "Bad intent URI from $packageName", e)
+            Log.w(TAG, "Bad intent URI from $packageName")
             null
         }
     }
@@ -35,14 +35,22 @@ private fun openProgram(context: Context, packageName: String, intentUri: String
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
             return true
         } catch (e: ActivityNotFoundException) {
-            Log.w(TAG, "Can't open $intent", e)
+            Log.w(TAG, "Unable to open program in $packageName")
         } catch (e: SecurityException) {
-            Log.w(TAG, "Can't open $intent", e)
+            Log.w(TAG, "Unable to open program in $packageName")
         }
         return false
     }
     // Avoid two package-manager round trips on the UI thread when the link works.
-    if (deepLink != null && launch(deepLink)) return true
+    if (deepLink != null) {
+        if (launch(deepLink)) return true
+        // An update can replace the published component. Retry the same content URI
+        // through the provider's current handler before falling back to its home screen.
+        val data = deepLink.data
+        if (data != null && (deepLink.component != null || deepLink.action != Intent.ACTION_VIEW)) {
+            if (launch(Intent(Intent.ACTION_VIEW, data).setPackage(packageName))) return true
+        }
+    }
     val pm = context.packageManager
     val fallback = pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName)
     return fallback != null && launch(fallback)

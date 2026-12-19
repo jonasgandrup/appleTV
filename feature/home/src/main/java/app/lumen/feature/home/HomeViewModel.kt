@@ -19,6 +19,7 @@ import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,6 +33,15 @@ class HomeViewModel(
 
     fun launch(app: AppInfo, options: Bundle? = null) {
         if (launcher.launch(app, options)) viewModelScope.launch { settings.recordLaunch(app.packageName) }
+    }
+
+    // Read launch history only when requested. A launch never invalidates the home catalog.
+    internal suspend fun recentPackages() = settings.settings.first().recents
+
+    internal fun switchTo(app: AppInfo): Boolean {
+        if (!launcher.launch(app, resumeTask = true)) return false
+        viewModelScope.launch { settings.recordLaunch(app.packageName) }
+        return true
     }
 
     suspend fun profilePicture(): Bitmap? = wallpapers.profilePicture()

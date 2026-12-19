@@ -9,6 +9,25 @@ class ContinuingProgramsTest {
     private fun item(rank: Long, type: Int = WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) =
         Program("Show", emptyList(), rank, null, null, null, null, type, "S1@0")
 
+    @Test fun duplicateEpisodesKeepLatestPositionAndRecoverTheSameContentLink() {
+        val old = item(1).copy(contentId = "id", episode = "S2, E1", intentUri = "player://ep1")
+        val fresh = old.copy(rank = 5, place = "S2, E1@500", intentUri = null)
+        val next = old.copy(rank = 4, episode = "S2, E2", intentUri = "player://ep2")
+        val rows = listOf("a" to old, "a" to next, "a" to fresh, "b" to old)
+        assertEquals(listOf("a" to fresh.copy(intentUri = old.intentUri), "a" to next, "b" to old),
+            uniquePrograms(rows, emptyMap()))
+        assertEquals(listOf("a" to next, "b" to old),
+            uniquePrograms(rows, mapOf(programKey("a", "Show") to fresh.place)))
+    }
+
+    @Test fun normalizeWhitespaceButKeepAmbiguousTitlesAndDifferentContent() {
+        val show = item(1).copy(title = "The Show", episode = "E1")
+        val copy = show.copy(title = " THE  SHOW ", rank = 2)
+        val rows = listOf(show, copy, show.copy(contentId = "1"), show.copy(contentId = "2"), item(3), item(4))
+        assertEquals(listOf(rows[5], rows[4], copy, rows[2], rows[3]),
+            uniquePrograms(rows.map { "a" to it }, emptyMap()).map { it.second })
+    }
+
     @Test fun oneReadEvenForLargeOrEmptyCatalogs() {
         var queries = 0
         var fallbacks = 0

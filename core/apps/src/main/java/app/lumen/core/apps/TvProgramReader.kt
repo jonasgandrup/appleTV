@@ -37,8 +37,16 @@ internal class TvProgramReader(private val resolver: ContentResolver) {
             SEASON, EPISODE, rankColumn,
         ) + (if (isWatchNext) arrayOf(WATCH_NEXT_TYPE) else emptyArray()) +
             (if (packageName == null) arrayOf(PACKAGE) else emptyArray())
-        val cursor = resolver.query(uri, projection, null, null, null) ?: return null
-        return cursor.use { c ->
+        // Some TV providers reject optional columns. Retain the original query on those devices.
+        val extended = if (isWatchNext) try {
+            resolver.query(uri, projection + arrayOf(EPISODE_TITLE, CONTENT_ID), null, null, null)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: android.database.sqlite.SQLiteException) {
+            null
+        } else null
+        val cursor = extended ?: resolver.query(uri, projection, null, null, null) ?: return null
+        val rows = cursor.use { c ->
             val ownerColumn = if (packageName == null) c.getColumnIndexOrThrow(PACKAGE) else -1
             buildList {
                 while (c.moveToNext()) {
@@ -49,7 +57,11 @@ internal class TvProgramReader(private val resolver: ContentResolver) {
                     val position = c.longOrZero(POSITION)
                     val duration = c.longOrZero(DURATION)
                     val progress = if (position > 0 && duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null
-                    val episode = episodeLabel(c.stringOrNull(SEASON), c.stringOrNull(EPISODE))
+                    val title = c.stringOrNull(TITLE)
+                    val season = c.stringOrNull(SEASON)
+                    val number = c.stringOrNull(EPISODE)
+                    val name = c.stringOrNull(EPISODE_TITLE)?.takeUnless { it.trim().equals(title?.trim(), ignoreCase = true) }
+                    val episode = episodeLabel(season, number, name)
                     val type = if (isWatchNext) c.getColumnIndex(WATCH_NEXT_TYPE).takeIf { it >= 0 && !c.isNull(it) }?.let(c::getInt) else null
                     // An episode not yet started has no progress to show, so it says why it's here instead.
                     val status = when (type) {
@@ -63,13 +75,17 @@ internal class TvProgramReader(private val resolver: ContentResolver) {
                     val time = timeLeft(position, duration) ?: duration.takeIf { position <= 0 }?.let(::lengthLabel)
                     // Kept short enough to fit under a tile after the app's name, so an episode's status leaves out its length.
                     val detail = (if (status != null) listOfNotNull(status, episode) else listOfNotNull(episode, time)).joinToString(" · ").ifEmpty { null }
-                    val title = c.stringOrNull(TITLE)
-                    val place = "$episode@$position"
-                    if (isWatchNext && removedPrograms[programKey(owner, title)] == place) continue
-                    add(owner to Program(title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI), progress, detail, badge, type, place))
+                    val removed = removedPrograms[programKey(owner, title)]
+                    val place = if (removed != null && removed == legacyPlace(season, number, position)) removed else "$episode@$position"
+                    add(owner to Program(
+                        title, art, c.longOrZero(rankColumn), c.stringOrNull(INTENT_URI)?.takeIf(String::isNotBlank),
+                        progress, detail, badge, type, place, c.stringOrNull(CONTENT_ID)?.takeIf(String::isNotBlank),
+                        episode.takeUnless { number.isNullOrBlank() && name.isNullOrBlank() },
+                    ))
                 }
             }
         }
+        return if (isWatchNext) uniquePrograms(rows, removedPrograms) else rows
     }
 
     /** The poster and thumbnail, each if it's landscape. Portrait art would be cropped to a sliver in a wide tile. */
@@ -103,6 +119,8 @@ internal class TvProgramReader(private val resolver: ContentResolver) {
         private const val DURATION = PreviewPrograms.COLUMN_DURATION_MILLIS
         private const val SEASON = PreviewPrograms.COLUMN_SEASON_DISPLAY_NUMBER
         private const val EPISODE = PreviewPrograms.COLUMN_EPISODE_DISPLAY_NUMBER
+        private const val EPISODE_TITLE = PreviewPrograms.COLUMN_EPISODE_TITLE
+        private const val CONTENT_ID = PreviewPrograms.COLUMN_CONTENT_ID
         private const val LAST_ENGAGEMENT = WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS
         private const val PACKAGE = WatchNextPrograms.COLUMN_PACKAGE_NAME
         private const val WATCH_NEXT_TYPE = WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE

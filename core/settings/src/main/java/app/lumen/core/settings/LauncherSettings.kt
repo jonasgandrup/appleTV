@@ -23,6 +23,7 @@ data class LauncherSettings(
     val wallpaper: Wallpaper = Wallpaper.Default,
     /** Tint the background with the focused app's artwork. */
     val ambientBackdrop: Boolean = true,
+    val performanceMode: Boolean = false,
     val showClock: Boolean = true,
     /** Include apps without a TV (leanback) launcher activity. */
     val showPhoneApps: Boolean = false,

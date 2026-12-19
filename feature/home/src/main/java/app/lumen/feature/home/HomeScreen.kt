@@ -59,7 +59,7 @@ private val ContinueBrowseDrop = 10.dp
 fun HomeScreen(
     viewModel: HomeViewModel,
     homePresses: Flow<Unit>,
-    controlCenterRequests: MutableSharedFlow<Unit>,
+    panelRequests: MutableSharedFlow<HomePanel>,
     /** Given the Settings tile's bounds in the window, for Settings to grow out of. */
     onOpenSettings: (Rect) -> Unit,
 ) {
@@ -173,7 +173,7 @@ fun HomeScreen(
         folderIsOpen = openFolder != null,
         continueWatching = continueWatching,
         homePresses = homePresses,
-        controlCenterRequests = controlCenterRequests,
+        panelRequests = panelRequests,
         drop = ::dropLifted,
     )
 
@@ -203,7 +203,7 @@ fun HomeScreen(
             StageBackdrop(
                 hero = hero,
                 wallpaper = state.settings.wallpaper,
-                ambient = state.settings.ambientBackdrop,
+                ambient = state.settings.ambientBackdrop && !state.settings.performanceMode,
                 glow = stageGlow,
                 below = below,
                 frost = ui.liveFrost,
@@ -234,6 +234,7 @@ fun HomeScreen(
                         AppRow(
                             apps = dock,
                             actions = dockActions,
+                            performanceMode = state.settings.performanceMode,
                             lifted = (editor.lifted as? HomeItem.App)?.app,
                             firstTileFocus = ui.firstFocus,
                             modifier = Modifier
@@ -331,8 +332,8 @@ private fun StageBackdrop(
 ) {
     Backdrop(
         wallpaper = wallpaper,
-        app = hero.value.takeIf { ambient },
-        glow = glow.value,
+        app = if (ambient) hero.value else null,
+        glow = if (ambient) glow.value else null,
         below = below,
         frost = frost,
     )

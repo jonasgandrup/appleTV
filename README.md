@@ -20,6 +20,8 @@ Press **Up** to move into the row. The program in focus shows its title and wher
 
 Press **Down** from the top row for one row with what you're in the middle of across your apps, most recent first, with a progress bar on each tile. Series keep their place too: when a new episode of a show you've caught up on comes out, it joins the row marked **New Episode**, and the next episode of a show you're working through says **Next Episode** under it. Select a tile to pick up where you left off. The row updates as soon as an app shares what you've watched: Google TV tells Atrium when an app's list changes, and Atrium reads it then, rather than checking over and over.
 
+Keep a long title selected for a moment to read the rest. Atrium groups duplicate Watch Next entries within each app, keeps the latest progress and tries the app's current playback handler if an update broke its old link. Each streaming app controls where playback resumes.
+
 ![Continue Watching under the top row, with The Gorge selected](docs/images/continue-watching.jpg)
 
 Don't want something there? Hold **Select** on it to remove it. It comes back once you watch more of it or a new episode comes out, and the app's own list isn't changed.
@@ -50,6 +52,8 @@ Atrium leaves this to Google TV. When the TV sits idle, Google TV's own Ambient 
 
 Organized like Apple TV's: a short list of topics, each opening its own page, with a large picture and an explanation beside the row you're on. Choose a wallpaper from seven gradients or your own photos, and control the clock, click sounds and hidden apps.
 
+For fewer visual effects, turn on **Settings → System → Performance → Performance Mode**. This keeps artwork, recommendations and focus animations, with a steady background and a simpler dock. It starts off.
+
 ![The Settings screen with Wallpaper selected](docs/images/settings.jpg)
 
 ## Using the remote
@@ -62,9 +66,10 @@ Organized like Apple TV's: a short list of topics, each opening its own page, wi
 | **Down** from the top row | Go to Continue Watching and your apps |
 | **Back** | Return to the top row |
 | **Home** | Go to Atrium, or back to the first app if you're already there |
+| **Double-press Home** | Switch apps. Choose a recent app or a shortcut with Left and Right, then Select. |
 | **Hold Home** | Open Control Center |
 
-The two **Home** actions need the optional Home Button service. Without it, Home goes to Google TV, and you open Atrium from your apps list.
+The **Home** actions need the optional Home Button service. Without it, Home goes to Google TV, and you open Atrium from your apps list.
 
 ## Good to know
 

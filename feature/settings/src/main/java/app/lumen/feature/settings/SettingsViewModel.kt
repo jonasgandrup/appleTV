@@ -50,6 +50,7 @@ class SettingsViewModel(
     }
 
     fun setWallpaper(wallpaper: Wallpaper) = viewModelScope.launch { settingsRepository.setWallpaper(wallpaper) }
+    fun setPerformanceMode(enabled: Boolean) = viewModelScope.launch { settingsRepository.setPerformanceMode(enabled) }
     fun setAmbientBackdrop(enabled: Boolean) = viewModelScope.launch { settingsRepository.setAmbientBackdrop(enabled) }
     fun setShowClock(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowClock(enabled) }
     fun setShowPhoneApps(enabled: Boolean) = viewModelScope.launch { settingsRepository.setShowPhoneApps(enabled) }

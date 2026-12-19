@@ -80,6 +80,7 @@ class SettingsRepository(context: Context) {
     }
 
     suspend fun setWallpaper(wallpaper: Wallpaper) = set(Keys.Wallpaper, wallpaper.encode())
+    suspend fun setPerformanceMode(enabled: Boolean) = set(Keys.PerformanceMode, enabled)
     suspend fun setAmbientBackdrop(enabled: Boolean) = set(Keys.AmbientBackdrop, enabled)
     suspend fun setShowClock(enabled: Boolean) = set(Keys.ShowClock, enabled)
     suspend fun setShowPhoneApps(enabled: Boolean) = set(Keys.ShowPhoneApps, enabled)
@@ -110,6 +111,7 @@ class SettingsRepository(context: Context) {
             removedPrograms = this[Keys.RemovedPrograms].decodeRemoved(),
             recents = this[Keys.Recents].decodeList(),
             wallpaper = Wallpaper.decode(this[Keys.Wallpaper]),
+            performanceMode = this[Keys.PerformanceMode] ?: defaults.performanceMode,
             ambientBackdrop = this[Keys.AmbientBackdrop] ?: defaults.ambientBackdrop,
             showClock = this[Keys.ShowClock] ?: defaults.showClock,
             showPhoneApps = this[Keys.ShowPhoneApps] ?: defaults.showPhoneApps,
@@ -128,6 +130,7 @@ class SettingsRepository(context: Context) {
         val RemovedPrograms = stringPreferencesKey("removed_programs")
         val Recents = stringPreferencesKey("recents")
         val Wallpaper = stringPreferencesKey("wallpaper")
+        val PerformanceMode = booleanPreferencesKey("performance_mode")
         val AmbientBackdrop = booleanPreferencesKey("ambient_backdrop")
         val ShowClock = booleanPreferencesKey("show_clock")
         val ShowPhoneApps = booleanPreferencesKey("show_phone_apps")

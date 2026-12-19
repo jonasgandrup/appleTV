@@ -1,31 +1,31 @@
 package app.lumen.core.system
 
-/** Only a stock launcher window can arm a wake redirect. Never wake over an app. */
+/** Restore our own home on wake, or recover from a stock launcher window. */
 internal class HomeRedirectPolicy {
     private var asleep = false
-    private var pendingStock = false
+    private var pendingHome = false
     private var retryAt = 0L
 
-    fun screenOff() {
+    fun screenOff(homeVisible: Boolean = false) {
         asleep = true
-        pendingStock = false
+        pendingHome = homeVisible
         retryAt = 0L
     }
 
     fun screenOn(): Boolean {
         asleep = false
-        val pending = pendingStock
-        pendingStock = false
+        val pending = pendingHome
+        pendingHome = false
         return pending
     }
 
     fun otherWindow() {
-        pendingStock = false
+        pendingHome = false
     }
 
     fun stockDelay(now: Long): Long? {
         if (asleep) {
-            pendingStock = true
+            pendingHome = true
             return null
         }
         return (retryAt - now).coerceAtLeast(0L)
@@ -35,6 +35,6 @@ internal class HomeRedirectPolicy {
         // A tap has already intercepted Home. If the stock window still wins
         // the race, recover quickly once, then rate-limit system redirects.
         retryAt = now + if (direct) 120L else 750L
-        pendingStock = false
+        pendingHome = false
     }
 }

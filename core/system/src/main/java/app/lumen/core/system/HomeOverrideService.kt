@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
  * It reads only the package name of foreground windows; it never reads screen content.
  * Being bound by the system also exempts us from background-activity-start restrictions.
  *
- * It also makes holding Home open Control Center, as holding the TV button does on tvOS. Apps can't
+ * It also opens recent apps on double-press and Control Center on hold. Apps can't
  * see the Home key themselves, so this is the only place that can tell a hold from a press. Of all
  * keys it sees it takes only Home, and sends a quick press straight to Atrium.
  */
@@ -46,11 +46,15 @@ class HomeOverrideService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     /** The stock home appeared again too soon after a redirect, as a second quick press of Home makes it do. */
     private val redirectLater = Runnable { if (enabled && !HomeOverride.isSuspended()) redirect() }
+    private val taps = HomeTapPolicy()
+    // Only apps explicitly left with Home, held in memory for this service session.
+    private val returnedFrom = mutableListOf<String>()
     private var homeDeadline: Long? = null
     private var homeHeld = false
     private val onHomeHeld = Runnable {
         if (homeDeadline == null || homeHeld || !enabled) return@Runnable
         homeHeld = true
+        taps.reset()
         handler.removeCallbacks(redirectLater)
         runCatching { startActivity(HomeOverride.lumenHomeIntent(this).putExtra(HomeOverride.EXTRA_CONTROL_CENTER, true)) }
     }
@@ -59,10 +63,11 @@ class HomeOverrideService : AccessibilityService() {
     private val screenPower = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_ON) {
-                if (redirects.screenOn() && enabled && !HomeOverride.isSuspended()) redirect()
+                if (redirects.screenOn() && enabled && !HomeOverride.isSuspended()) redirect(wake = true)
                 return
             }
-            redirects.screenOff()
+            redirects.screenOff(homeVisible = lastApp == packageName && enabled && !HomeOverride.isSuspended())
+            taps.reset()
             SleepTimer.cancel()
             cancelHomePress()
             handler.removeCallbacks(redirectLater)
@@ -80,6 +85,8 @@ class HomeOverrideService : AccessibilityService() {
                 .collect {
                     enabled = it
                     if (!it) {
+                        taps.reset()
+                        returnedFrom.clear()
                         cancelHomePress()
                         redirects.otherWindow()
                         handler.removeCallbacks(redirectLater)
@@ -114,10 +121,17 @@ class HomeOverrideService : AccessibilityService() {
         redirect()
     }
 
-    private fun redirect(direct: Boolean = false): Boolean {
+    private fun redirect(direct: Boolean = false, switchApps: Boolean = false, wake: Boolean = false): Boolean {
         handler.removeCallbacks(redirectLater)
         val fromApp = lastApp != null && lastApp != packageName
+        if (direct && fromApp) lastApp?.let {
+            returnedFrom.remove(it)
+            returnedFrom.add(0, it)
+            if (returnedFrom.size > 6) returnedFrom.removeAt(returnedFrom.lastIndex)
+        }
         val home = HomeOverride.lumenHomeIntent(this).putExtra(HomeOverride.EXTRA_FROM_APP, fromApp)
+        if (switchApps) home.putStringArrayListExtra(HomeOverride.EXTRA_SWITCH_APPS, ArrayList(returnedFrom))
+        if (wake) home.putExtra(HomeOverride.EXTRA_WAKE, true)
         return runCatching {
             // Keep the native tile zoom on launch. On return, skip the intermediate
             // Google TV window and let Android scale and fade the existing windows.
@@ -129,7 +143,7 @@ class HomeOverrideService : AccessibilityService() {
                 null
             }
             startActivity(home, options)
-            redirects.redirected(SystemClock.elapsedRealtime(), direct)
+            redirects.redirected(SystemClock.elapsedRealtime(), direct || wake)
         }.isSuccess
     }
 
@@ -150,10 +164,14 @@ class HomeOverrideService : AccessibilityService() {
                 val deadline = homeDeadline ?: return true
                 if (!event.isCanceled) {
                     if (event.eventTime >= deadline) onHomeHeld.run()
-                    if (!homeHeld && (HomeOverride.isSuspended() || !redirect(direct = true))) {
-                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    if (!homeHeld) {
+                        val switch = taps.doubleTap(event.downTime, event.eventTime)
+                        if (HomeOverride.isSuspended() || !redirect(direct = true, switchApps = switch)) {
+                            taps.reset()
+                            performGlobalAction(GLOBAL_ACTION_HOME)
+                        }
                     }
-                }
+                } else taps.reset()
                 cancelHomePress()
             }
         }
@@ -166,7 +184,10 @@ class HomeOverrideService : AccessibilityService() {
         homeHeld = false
     }
 
-    override fun onInterrupt() = cancelHomePress()
+    override fun onInterrupt() {
+        taps.reset()
+        cancelHomePress()
+    }
 
     override fun onDestroy() {
         if (instance === this) instance = null

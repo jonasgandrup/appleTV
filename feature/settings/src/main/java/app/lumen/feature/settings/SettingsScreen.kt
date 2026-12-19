@@ -215,7 +215,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, profiler: HomeProfiler) {
                         SettingsPage.Sound -> SoundPage(rows, settings, viewModel)
                         SettingsPage.HomeButton -> HomeButtonPage(rows, settings, viewModel)
                         SettingsPage.System -> SystemPage(rows, ::open)
-                        SettingsPage.Performance -> PerformancePage(rows, profiler)
+                        SettingsPage.Performance -> PerformancePage(rows, profiler, settings, viewModel)
                     }
                 }
             }
@@ -521,7 +521,7 @@ private fun HomeButtonPage(rows: SettingsRows, settings: LauncherSettings, viewM
                 rows,
                 initial,
                 title = "Open Atrium with Home",
-                hint = "Replace the Google TV home screen when you press Home.",
+                hint = "Press Home for Atrium, double-press to switch apps, or hold for Control Center.",
                 first = true,
                 value = onOff(settings.homeOverride),
                 onClick = { viewModel.setHomeOverride(!settings.homeOverride) },
@@ -587,7 +587,7 @@ private fun SystemPage(rows: SettingsRows, onOpen: (SettingsPage, String) -> Uni
         item {
             SettingsRow(
                 rows, initial, title = "Performance",
-                hint = "Review Home screen frame timing and remote response on this TV.",
+                hint = "Adjust visual effects and review Home screen timing.",
                 chevron = true,
                 onClick = { onOpen(SettingsPage.Performance, "Performance") },
             )
@@ -596,7 +596,7 @@ private fun SystemPage(rows: SettingsRows, onOpen: (SettingsPage, String) -> Uni
 }
 
 @Composable
-private fun PerformancePage(rows: SettingsRows, profiler: HomeProfiler) {
+private fun PerformancePage(rows: SettingsRows, profiler: HomeProfiler, settings: LauncherSettings, viewModel: SettingsViewModel) {
     val snapshot by profiler.report.collectAsStateWithLifecycle()
     val report = snapshot ?: return
     var confirming by remember { mutableStateOf(false) }
@@ -605,7 +605,15 @@ private fun PerformancePage(rows: SettingsRows, profiler: HomeProfiler) {
     RowsPage { initial ->
         item {
             SettingsRow(
-                rows, initial, title = "Record Home performance", first = true,
+                rows, initial, title = "Performance Mode", first = true,
+                value = onOff(settings.performanceMode),
+                hint = "Use a steady wallpaper and simpler dock while keeping artwork and focus animations.",
+                onClick = { confirming = false; viewModel.setPerformanceMode(!settings.performanceMode) },
+            )
+        }
+        item {
+            SettingsRow(
+                rows, initial, title = "Record Home performance",
                 value = onOff(report.enabled),
                 hint = "The last 1,800 frames stay on this TV. P95 means 95% of samples took this long or less.",
                 onClick = { confirming = false; profiler.toggle() },

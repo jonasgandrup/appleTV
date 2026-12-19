@@ -116,7 +116,7 @@ internal fun HomeFocusEffects(
     folderIsOpen: Boolean,
     continueWatching: List<UpNextItem>,
     homePresses: Flow<Unit>,
-    controlCenterRequests: MutableSharedFlow<Unit>,
+    panelRequests: MutableSharedFlow<HomePanel>,
     drop: () -> Unit,
 ) {
     val windowInfo = LocalWindowInfo.current
@@ -207,11 +207,15 @@ internal fun HomeFocusEffects(
         }
     }
 
-    // Home held down, through the Home Button service. Replayed to whichever home screen comes next, so it's cleared once seen.
-    LaunchedEffect(controlCenterRequests) {
-        controlCenterRequests.collect {
-            ui.controlCenterOpen = true
-            controlCenterRequests.resetReplayCache()
+    // A cold start can receive a remote shortcut before the catalog is ready.
+    LaunchedEffect(panelRequests) {
+        panelRequests.collect { panel ->
+            ui.closeOverlays()
+            when (panel) {
+                HomePanel.ControlCenter -> ui.controlCenterOpen = true
+                is HomePanel.SwitchApps -> ui.switchApps = panel
+            }
+            panelRequests.resetReplayCache()
         }
     }
 

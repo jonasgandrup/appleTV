@@ -18,6 +18,8 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -48,6 +51,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -109,6 +113,7 @@ private val ShelfGlassOutset = 20.dp
 internal fun AppRow(
     apps: List<AppInfo>,
     actions: TileActions,
+    performanceMode: Boolean,
     modifier: Modifier = Modifier,
     lifted: AppInfo? = null,
     firstTileFocus: FocusRequester? = null,
@@ -134,7 +139,11 @@ internal fun AppRow(
                 // The lens samples a new position during each move. Record
                 // only the glass again, independently of the app row.
                 .graphicsLayer()
-                .liquidGlass(LumenDimens.GlassCorner, tint = LumenColors.GlassTintClear, clear = true),
+                .then(if (performanceMode) {
+                    val shape = RoundedCornerShape(LumenDimens.GlassCorner)
+                    Modifier.background(Color.White.copy(alpha = 0.10f), shape)
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
+                } else Modifier.liquidGlass(LumenDimens.GlassCorner, tint = LumenColors.GlassTintClear, clear = true)),
         )
         LazyRow(
             modifier = Modifier.fillMaxWidth().focusRestorer(),

@@ -40,6 +40,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     var folderOptionsFor by mutableStateOf<Pair<HomeItem.Folder, Rect>?>(null)
     var programOptionsFor by mutableStateOf<ProgramOptions?>(null)
     var renaming by mutableStateOf<AppFolder?>(null)
+    var switchApps by mutableStateOf<HomePanel.SwitchApps?>(null)
     var controlCenterOpen by mutableStateOf(false)
 
     var initialFocusDone by mutableStateOf(false)
@@ -82,6 +83,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
         renaming = null
         openFolderId = null
         controlCenterOpen = false
+        switchApps = null
     }
 
     /**

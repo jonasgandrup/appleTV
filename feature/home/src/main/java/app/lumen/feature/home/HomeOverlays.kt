@@ -98,6 +98,10 @@ internal fun HomeOverlays(
 ) {
     val context = LocalContext.current
 
+    ui.switchApps?.let { request ->
+        AppSwitcher(request, state, viewModel, onDismiss = { ui.switchApps = null })
+    }
+
     if (ui.controlCenterOpen) {
         val profilePicture by produceState<ImageBitmap?>(null) {
             value = viewModel.profilePicture()?.asImageBitmap()

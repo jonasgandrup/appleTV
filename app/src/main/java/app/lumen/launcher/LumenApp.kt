@@ -37,12 +37,13 @@ import app.lumen.feature.home.HomeViewModel
 import app.lumen.feature.settings.SettingsScreen
 import app.lumen.feature.settings.SettingsViewModel
 import kotlinx.coroutines.flow.Flow
+import app.lumen.feature.home.HomePanel
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 private enum class Destination { Home, Settings }
 
 @Composable
-fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterRequests: MutableSharedFlow<Unit>, window: Window) {
+fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, panelRequests: MutableSharedFlow<HomePanel>, window: Window) {
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     val report by container.profiler.report.collectAsStateWithLifecycle()
     val record = destination == Destination.Home && report?.enabled == true
@@ -63,9 +64,9 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
         }
     }
 
-    // Control Center lives on the home screen, so a request for it from Settings goes there first.
-    LaunchedEffect(controlCenterRequests) {
-        controlCenterRequests.collect { destination = Destination.Home }
+    // Both remote shortcuts open panels on the home screen, even from Settings.
+    LaunchedEffect(panelRequests) {
+        panelRequests.collect { destination = Destination.Home }
     }
 
     val sounds by container.sounds.collectAsStateWithLifecycle()
@@ -109,7 +110,7 @@ fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, controlCenterR
                     Destination.Home -> HomeScreen(
                         viewModel = viewModel(factory = HomeViewModel.factory(container.home, container.launcher, container.settings, container.wallpapers, container.topShelf)),
                         homePresses = homeScreenPresses,
-                        controlCenterRequests = controlCenterRequests,
+                        panelRequests = panelRequests,
                         onOpenSettings = { tile ->
                             settingsOrigin = if (tile.isEmpty || screen == IntSize.Zero) {
                                 TransformOrigin.Center

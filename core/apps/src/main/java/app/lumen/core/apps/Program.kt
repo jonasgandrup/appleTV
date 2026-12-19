@@ -3,7 +3,7 @@ package app.lumen.core.apps
 import android.media.tv.TvContract.WatchNextPrograms
 import android.net.Uri
 
-internal class Program(
+internal data class Program(
     val title: String?,
     /** Its landscape art, poster first, then thumbnail. Never empty. */
     val art: List<Uri>,
@@ -16,9 +16,11 @@ internal class Program(
     /** Why it's in Watch Next; null for a preview program, or when the app didn't say. */
     val watchNextType: Int?,
     val place: String,
+    val contentId: String? = null,
+    val episode: String? = null,
 ) {
     /** Differs whenever anything drawn on this program's tile would. */
-    val key = "$title|$detail|$badge|$progress|$intentUri|$art"
+    val key = "$title|$detail|$badge|$progress|$intentUri|$art|$place|$contentId"
 
     /**
      * Started, the next episode of something that was, or a new episode of a show the user had caught
@@ -37,10 +39,26 @@ internal class Program(
 
 internal fun programKey(packageName: String, title: String?) = "$packageName|$title"
 
-/** "S3, E4" as Apple TV writes it, or whichever half the app gave. Display numbers may be words. */
-internal fun episodeLabel(season: String?, episode: String?): String? {
-    fun part(prefix: String, value: String?) = value?.trim()?.takeIf(String::isNotEmpty)?.let { if (it.all(Char::isDigit)) "$prefix$it" else it }
-    return listOfNotNull(part("S", season), part("E", episode)).joinToString(", ").ifEmpty { null }
+private val seasonNumber = Regex("""(?:s(?:eason)?[. ]*)?0*([0-9]+)""", RegexOption.IGNORE_CASE)
+private val episodeNumber = Regex("""(?:e(?:p(?:isode)?)?[. ]*)?0*([0-9]+)""", RegexOption.IGNORE_CASE)
+
+/** Keep specials and localized descriptions intact. Use a named episode when no number is given. */
+internal fun episodeLabel(season: String?, episode: String?, name: String? = null): String? {
+    fun part(prefix: String, number: Regex, value: String?) = value?.trim()?.takeIf(String::isNotEmpty)?.let {
+        number.matchEntire(it)?.let { match -> prefix + match.groupValues[1] } ?: it
+    }
+    val s = part("S", seasonNumber, season)
+    val e = part("E", episodeNumber, episode) ?: name?.trim()?.takeIf(String::isNotEmpty)
+    return listOfNotNull(s, e).distinct().joinToString(", ").ifEmpty { null }
+}
+
+/** Keep matching removals written by versions that used the raw display numbers. */
+internal fun legacyPlace(season: String?, episode: String?, position: Long): String {
+    fun part(prefix: String, value: String?) = value?.trim()?.takeIf(String::isNotEmpty)?.let {
+        if (it.all(Char::isDigit)) "$prefix$it" else it
+    }
+    val label = listOfNotNull(part("S", season), part("E", episode)).joinToString(", ").ifEmpty { null }
+    return "$label@$position"
 }
 
 /** "23 min left", "1 hr 5 min left"; null for a program not started or already finished. */

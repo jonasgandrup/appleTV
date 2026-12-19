@@ -1,8 +1,10 @@
 package app.lumen.feature.home
 
 import android.app.ActivityOptions
+import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +43,7 @@ import app.lumen.core.designsystem.LumenColors
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.LumenText
 import app.lumen.core.designsystem.LumenType
+import kotlinx.coroutines.delay
 
 /**
  * A row of wide 16:9 program tiles under a small heading, running off the right edge when there are
@@ -149,7 +153,9 @@ private fun UpNextTile(
                 val r = bounds.inWindow()
                 // The program grows out of its tile, like an app from the dock.
                 val zoom = ActivityOptions.makeScaleUpAnimation(view, r.left.toInt(), r.top.toInt(), r.width.toInt(), r.height.toInt())
-                openUpNext(context, item, zoom.toBundle())
+                if (!openUpNext(context, item, zoom.toBundle())) {
+                    Toast.makeText(context, "Couldn’t open this program", Toast.LENGTH_SHORT).show()
+                }
             },
             onLongClick = { onOptions(item, bounds.inWindow()) },
             width = width,
@@ -179,7 +185,17 @@ private fun UpNextTile(
                 },
         ) {
             if (wasFocused || focused) {
-                LumenText(item.title, LumenType.Body, maxLines = 1)
+                // Keep the measured, ellipsized caption through quick moves. Only a settled
+                // tile installs the marquee, which scrolls only when the text overflows.
+                var reveal by remember(item.title, focused) { mutableStateOf(false) }
+                if (focused) LaunchedEffect(item.title) {
+                    delay(950)
+                    reveal = true
+                }
+                val titleModifier = if (reveal) Modifier.basicMarquee(
+                    iterations = 2, initialDelayMillis = 0, velocity = 34.dp,
+                ) else Modifier
+                LumenText(item.title, LumenType.Body, modifier = titleModifier, maxLines = 1)
                 listOfNotNull(appName, item.detail).joinToString(" · ").ifEmpty { null }?.let {
                     LumenText(it, LumenType.Caption, color = LumenColors.TextSecondary, maxLines = 1)
                 }

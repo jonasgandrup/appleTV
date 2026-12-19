@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.system.HomeOverride
+import app.lumen.feature.home.HomePanel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.lang.ref.WeakReference
 
@@ -15,7 +16,7 @@ class MainActivity : ComponentActivity() {
 
     /** True when Home was pressed inside another app rather than on the home screen. */
     private val homePresses = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
-    private val controlCenterRequests = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+    private val panelRequests = MutableSharedFlow<HomePanel>(replay = 1, extraBufferCapacity = 1)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,12 +26,12 @@ class MainActivity : ComponentActivity() {
         live?.get()?.takeIf { it !== this && !it.isFinishing }?.finishAndRemoveTask()
         live = WeakReference(this)
         val container = (application as LumenApplication).container
-        if (intent.getBooleanExtra(HomeOverride.EXTRA_CONTROL_CENTER, false)) controlCenterRequests.tryEmit(Unit)
+        if (savedInstanceState == null) requestPanel(intent)
         // Keep the theme's black launch preview. Once Compose owns the
         // full screen, its opaque loading, wallpaper and stage layers cover
         // the window. Avoid another full-screen fill behind every frame.
         window.setBackgroundDrawable(null)
-        setContent { LumenApp(container, homePresses, controlCenterRequests, window) }
+        setContent { LumenApp(container, homePresses, panelRequests, window) }
         // For the apps' own artwork on the stage. Android stops asking after the user declines twice.
         if (!container.topShelf.hasPermission) requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)
     }
@@ -62,10 +63,16 @@ class MainActivity : ComponentActivity() {
     /** Home pressed (or the override service redirected) while Lumen is already running. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        when {
-            intent.getBooleanExtra(HomeOverride.EXTRA_CONTROL_CENTER, false) -> controlCenterRequests.tryEmit(Unit)
-            intent.hasCategory(Intent.CATEGORY_HOME) -> homePresses.tryEmit(intent.getBooleanExtra(HomeOverride.EXTRA_FROM_APP, false))
+        if (intent.getBooleanExtra(HomeOverride.EXTRA_WAKE, false) || requestPanel(intent)) return
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) homePresses.tryEmit(intent.getBooleanExtra(HomeOverride.EXTRA_FROM_APP, false))
+    }
+
+    private fun requestPanel(intent: Intent): Boolean {
+        val panel = when {
+            intent.getBooleanExtra(HomeOverride.EXTRA_CONTROL_CENTER, false) -> HomePanel.ControlCenter
+            else -> HomePanel.SwitchApps(intent.getStringArrayListExtra(HomeOverride.EXTRA_SWITCH_APPS) ?: return false)
         }
+        return panelRequests.tryEmit(panel)
     }
 
     private companion object {

@@ -48,7 +48,9 @@ object HomeOverride {
     fun serviceComponent(context: Context): String =
         ComponentName(context, HomeOverrideService::class.java).flattenToString()
 
-    /** An intent extra: open Control Center once Lumen is in front, for Home held down. */
+    /** Remote shortcuts and screen wake are delivered to our own home activity. */
+    const val EXTRA_SWITCH_APPS = "app.lumen.core.system.SWITCH_APPS"
+    const val EXTRA_WAKE = "app.lumen.core.system.WAKE"
     const val EXTRA_CONTROL_CENTER = "app.lumen.core.system.CONTROL_CENTER"
 
     /** An intent extra: Home was pressed inside another app, not on Lumen's own home screen. */

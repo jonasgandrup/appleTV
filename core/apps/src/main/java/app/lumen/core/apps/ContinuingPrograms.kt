@@ -28,3 +28,32 @@ private inline fun <T> providerRead(read: () -> T): T? = try {
 } catch (_: RuntimeException) {
     null
 }
+
+private val spaces = Regex("""\s+""")
+
+/** Collapse copies within one provider before limiting or applying removals, so stale copies stay hidden. */
+internal fun uniquePrograms(rows: List<Pair<String, Program>>, removed: Map<String, String>): List<Pair<String, Program>> {
+    val result = mutableListOf<Pair<String, Program>>()
+    val seen = mutableMapOf<Triple<String, String, String?>, Int>()
+    for ((owner, item) in rows.sortedByDescending { it.second.rank }) {
+        val title = item.title?.trim()?.lowercase()?.replace(spaces, " ")
+        val identity = when {
+            !item.isContinuing -> null
+            item.contentId != null -> "id:" + item.contentId
+            !title.isNullOrEmpty() && item.episode != null -> "show:$title"
+            !title.isNullOrEmpty() && item.intentUri != null -> "link:$title|" + item.intentUri
+            else -> null
+        }
+        val index = identity?.let { seen.putIfAbsent(Triple(owner, it, item.episode?.lowercase()), result.size) }
+        if (index == null) {
+            result.add(owner to item)
+        } else {
+            // Keep the latest progress. Only borrow a missing playback link with a matching provider ID.
+            val newest = result[index].second
+            if (newest.intentUri == null && item.intentUri != null && item.contentId != null) {
+                result[index] = owner to newest.copy(intentUri = item.intentUri)
+            }
+        }
+    }
+    return result.filterNot { (owner, item) -> removed[programKey(owner, item.title)] == item.place }
+}

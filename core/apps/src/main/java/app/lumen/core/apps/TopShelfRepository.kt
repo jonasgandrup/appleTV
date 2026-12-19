@@ -273,7 +273,7 @@ class TopShelfRepository(context: Context) {
         removedPrograms = removedPrograms - key + (key to item.place)
         cache.expireAll()
         continuing.update { items ->
-            items.filterNot { it.packageName == item.packageName && it.title == item.title }
+            items.filterNot { it.packageName == item.packageName && it.title == item.title && it.place == item.place }
         }
     }
 
