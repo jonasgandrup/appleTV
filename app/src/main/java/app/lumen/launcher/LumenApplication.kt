@@ -48,9 +48,9 @@ class LumenApplication : Application() {
 class AppContainer(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    val profiler = HomeProfiler(context)
-    val settings = SettingsRepository(context)
     val apps = AppRepository(context, scope)
+    val settings = SettingsRepository(context)
+    val profiler = HomeProfiler(context)
     val launcher = AppLauncher(context)
     val topShelf = TopShelfRepository(context)
     val wallpapers = WallpaperLibrary(context)

@@ -219,10 +219,17 @@ internal fun Backdrop(
     val recent = remember { RecentStages() }
     var ready by remember { mutableStateOf<StageImages?>(null) }
     LaunchedEffect(preset, art, glow, accent) {
-        // Let the existing fade keep moving during the settle delay and background work.
-        if (current != null) delay(BACKDROP_SETTLE_MS)
         val key = StageKey(preset, art, glow, accent)
-        ready = recent[key] ?: withContext(Dispatchers.Default) {
+        // Home already waits for focus to settle. On a hit, begin blending
+        // now so this transition is less likely to overlap the next key.
+        val cached = recent[key]
+        if (cached != null) {
+            ready = cached
+            return@LaunchedEffect
+        }
+        // Keep the longer debounce for CPU work on a new app or program.
+        if (current != null) delay(BACKDROP_SETTLE_MS)
+        ready = withContext(Dispatchers.Default) {
             val washedOut = glow == null && art != null && isWashedOut(art)
             val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
             val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()

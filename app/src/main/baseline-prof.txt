@@ -19,3 +19,14 @@ HPLapp/lumen/core/designsystem/TvClickableNode**;->**(**)**
 HPLapp/lumen/core/designsystem/LiquidGlassNode**;->**(**)**
 HPLapp/lumen/core/designsystem/GlassLens;->**(**)**
 HPLapp/lumen/core/designsystem/PixelBlurKt;->**(**)**
+
+# Precompile the app catalog and initial focus path before the first Home draw.
+HSPLapp/lumen/launcher/LumenApplication;->**(**)**
+HSPLapp/lumen/launcher/AppContainer**;->**(**)**
+HSPLapp/lumen/core/apps/AppRepository**;->**(**)**
+HSPLapp/lumen/core/apps/IconSampler**;->**(**)**
+HSPLapp/lumen/core/apps/TileArt**;->**(**)**
+HSPLapp/lumen/feature/home/HomeCatalogKt**;->**(**)**
+HSPLapp/lumen/feature/home/HomeEffectsKt**;->**(**)**
+HSPLapp/lumen/core/designsystem/ComponentsKt$AppTile**;->**(**)**
+HPLapp/lumen/feature/home/DirectionRepeat;->**(**)**

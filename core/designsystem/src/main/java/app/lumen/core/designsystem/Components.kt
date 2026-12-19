@@ -201,15 +201,21 @@ fun AppTile(
     // Start focus motion in the input callback. The layer can draw it in
     // this frame, without first recomposing the tile or changing its painter.
     val focus = remember { Animatable(0f) }
-    val pressScale by animateFloatAsState(
-        targetValue = when {
-            lifted -> LIFTED_SCALE / focusScale
-            pressed -> 1f / focusScale
-            else -> 1f
-        },
-        animationSpec = if (pressed) PressSpec else FocusSpring,
-        label = "tilePress",
-    )
+    // Most tiles are never pressed. Avoid starting an animation collector
+    // per tile during launch. Keep the same spring through interrupted presses.
+    var press by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    if (pressed || lifted || press != null) {
+        LaunchedEffect(pressed, lifted, focusScale) {
+            val motion = press ?: Animatable(1f).also { press = it }
+            val target = when {
+                lifted -> LIFTED_SCALE / focusScale
+                pressed -> 1f / focusScale
+                else -> 1f
+            }
+            motion.animateTo(target, if (pressed) PressSpec else FocusSpring)
+            if (!pressed && !lifted) press = null
+        }
+    }
     val shape = RoundedCornerShape(LumenDimens.TileCorner)
 
     Column(modifier.width(width), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -246,6 +252,7 @@ fun AppTile(
                     }
                     // Nudge only if focus stayed here because it had nowhere to go.
                     scope.launch {
+                        if (!focused) return@launch
                         withFrameNanos { }
                         if (!focused) return@launch
                         val motion = nudge ?: Animatable(Offset.Zero, Offset.VectorConverter).also { nudge = it }
@@ -257,7 +264,7 @@ fun AppTile(
                 .tvClickable(onLongClick = onLongClick, onPressedChange = { pressed = it }, onClick = onClick)
                 .graphicsLayer {
                     val focusAlpha = focus.value.coerceIn(0f, 1f)
-                    val scale = (1f + (focusScale - 1f) * focus.value) * pressScale
+                    val scale = (1f + (focusScale - 1f) * focus.value) * (press?.value ?: 1f)
                     scaleX = scale
                     scaleY = scale
                     val shift = nudge?.value ?: Offset.Zero

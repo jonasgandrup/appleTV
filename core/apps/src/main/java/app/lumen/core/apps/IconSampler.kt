@@ -5,7 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 
-/** Used by the serial package collector only. Rasterize directly at the
+/** Owned by one scan worker at a time. Rasterize directly at the
  * resolution needed for color analysis and reuse the scratch storage. */
 internal class IconSampler {
     private val bitmap = Bitmap.createBitmap(SAMPLE, SAMPLE, Bitmap.Config.ARGB_8888)

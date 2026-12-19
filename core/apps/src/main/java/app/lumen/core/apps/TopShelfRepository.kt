@@ -50,7 +50,7 @@ class TopShelfRepository(context: Context) {
         ArtworkBudget.forDevice(it.isLowRamDevice, it.memoryClass)
     }
     val previewNeighbors: Int get() = budget.neighbors
-    private val artwork = ProgramArtwork(ArtworkSource(this.context), budget)
+    private val artwork by lazy { ProgramArtwork(ArtworkSource(this.context), budget) }
     // Count even empty rows so package churn cannot grow this indefinitely.
     private val cache = ShelfCache<Entry>(budget.bytes) { entry ->
         1024L + entry.art?.recommendations.orEmpty().distinctBy { it.thumbnail }.sumOf {
@@ -97,8 +97,10 @@ class TopShelfRepository(context: Context) {
         }
     }
 
-    init {
-        // Kept for the life of the process: until the provider has something to say, it costs nothing.
+    // Register before the first query on IO. There is no cached provider
+    // data to invalidate before that, and registration makes binder calls
+    // that would otherwise block Application.onCreate on every cold launch.
+    private val observers = lazy {
         runCatching {
             context.contentResolver.registerContentObserver(WatchNextPrograms.CONTENT_URI, true, Changes(watchNext = true))
             context.contentResolver.registerContentObserver(PreviewPrograms.CONTENT_URI, true, Changes(watchNext = false))
@@ -142,6 +144,7 @@ class TopShelfRepository(context: Context) {
     private suspend fun readShelf(packageName: String, previewOnly: Boolean = false): ShelfArt? {
         return withContext(Dispatchers.IO) {
             if (!hasPermission) return@withContext null
+            observers.value
             val stamp = cache.stamp()
             val loaded = try {
                 query(packageName, previewOnly)
@@ -195,6 +198,7 @@ class TopShelfRepository(context: Context) {
             continuing.value = emptyList()
             return@withContext false
         }
+        observers.value
         val previous = continuing.value
         var complete = true
         val programs = reader.continuing(packageNames, MAX_UP_NEXT, removedPrograms) { pkg ->

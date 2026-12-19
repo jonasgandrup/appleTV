@@ -10,7 +10,9 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -67,7 +69,7 @@ class AppRepository(context: Context, scope: CoroutineScope) {
         awaitClose { context.unregisterReceiver(receiver) }
     }
 
-    private fun queryApps(): List<AppInfo> {
+    private suspend fun queryApps(): List<AppInfo> {
         val changed = changes.drain()
         if (changed == null || changed.isNotEmpty()) {
             // A single install only needs the changed package. A burst uses
@@ -85,10 +87,18 @@ class AppRepository(context: Context, scope: CoroutineScope) {
             collect(Intent.CATEGORY_LEANBACK_LAUNCHER, true)
             if (target == null || target !in entries) collect(Intent.CATEGORY_LAUNCHER, false)
             changed?.forEach { if (it !in entries) cache.remove(it) }
-            for ((name, entry) in entries) {
-                val (info, isTv) = entry
-                runCatching { load(info, isTv) }.getOrNull()?.let { cache[name] = it }
+            // The cold scan waits on package resources as well as rasterization.
+            // Overlap two batches on IO without sharing mutable drawing state or
+            // publishing a partial list. Incremental scans remain serial.
+            val pending = entries.values.toList()
+            val loaded = if (changed == null && pending.size > 1) coroutineScope {
+                val split = pending.size / 2
+                val second = async { render(pending.subList(split, pending.size), IconSampler()) }
+                render(pending.subList(0, split), accents) + second.await()
+            } else {
+                render(pending, accents)
             }
+            for (app in loaded) cache[app.packageName] = app
         }
         return cache.values.sortedWith(compareBy(Collator.getInstance()) { it.label })
     }
@@ -103,10 +113,16 @@ class AppRepository(context: Context, scope: CoroutineScope) {
         }
     }
 
-    private fun load(info: ResolveInfo, isTv: Boolean): AppInfo {
+    private fun render(entries: List<Pair<ResolveInfo, Boolean>>, sampler: IconSampler) =
+        entries.mapNotNull { (info, isTv) ->
+            // One package can disappear while its resources are being read.
+            runCatching { load(info, isTv, sampler) }.getOrNull()
+        }
+
+    private fun load(info: ResolveInfo, isTv: Boolean, sampler: IconSampler): AppInfo {
         val activity = info.activityInfo
         val iconDrawable = activity.loadIcon(pm)
-        val accent = accents.sample(iconDrawable)
+        val accent = sampler.sample(iconDrawable)
         val banner = if (isTv) activity.loadBanner(pm) else null
         return AppInfo(
             packageName = activity.packageName,

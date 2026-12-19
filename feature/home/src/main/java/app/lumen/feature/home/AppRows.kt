@@ -207,11 +207,12 @@ internal fun AppGrid(
     above: FocusRequester? = null,
 ) {
     // When launching on the dock only the first grid row can be visible or
-    // receive the first Down. Attach the rest after that first frame. Restored
-    // positions, folders and launches into an empty dock need all rows at once.
+    // receive the first Down. Leave the first focus frame to the dock
+    // before composing the lower rows. Restored positions, folders and
+    // launches into an empty dock need all rows at once.
     var complete by remember { mutableStateOf(!deferLowerRows || tiles.size <= LumenDimens.TilesPerRow) }
     if (!complete) LaunchedEffect(Unit) {
-        withFrameNanos { }
+        repeat(2) { withFrameNanos { } }
         complete = true
     }
     val visibleTiles = if (complete) tiles else tiles.take(LumenDimens.TilesPerRow)
