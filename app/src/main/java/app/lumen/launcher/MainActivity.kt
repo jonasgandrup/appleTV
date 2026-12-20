@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         live?.get()?.takeIf { it !== this && !it.isFinishing }?.finishAndRemoveTask()
         live = WeakReference(this)
         val app = application as LumenApplication
+        app.startDiscovery()
         val services = app.container
         val container = services.value
         if (savedInstanceState == null) requestPanel(intent)
@@ -42,7 +43,7 @@ class MainActivity : ComponentActivity() {
         // full screen, its opaque loading, wallpaper and stage layers cover
         // the window. Avoid another full-screen fill behind every frame.
         window.setBackgroundDrawable(null)
-        if (container == null || (savedInstanceState == null && container.home.value.loading)) {
+        if (container == null || container.home.value.loading) {
             // Let Android draw the existing mark while discovery runs. Defer
             // Compose initialization until both the first traversal and the
             // catalog are ready. Home still owns the fully-drawn signal.
@@ -57,8 +58,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             setContentView(mark)
-            app.startDiscovery()
             mark.post {
+                app.onWindowLaidOut()
                 lifecycleScope.launch {
                     val ready = services.filterNotNull().first()
                     ready.home.first { !it.loading }

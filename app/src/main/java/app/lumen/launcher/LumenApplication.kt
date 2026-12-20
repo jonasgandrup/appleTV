@@ -12,6 +12,7 @@ import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
 import app.lumen.core.system.HomeProfiler
 import app.lumen.feature.home.homeCatalog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,9 +32,10 @@ class LumenApplication : Application() {
     private val services = MutableStateFlow<AppContainer?>(null)
     val container = services.asStateFlow()
 
-    // Service-only starts need no app catalog. Start once, after the first
-    // activity has installed its view, so discovery overlaps the first draw
-    // without competing with window creation and theme initialization.
+    // Start package lookup and preferences with the first activity. Opening
+    // the other packages' drawable resources can contend with the window's
+    // first layout, so the two rendering workers wait until it has returned.
+    private val windowLaidOut = CompletableDeferred<Unit>()
     private var discoveryStarted = false
 
     @MainThread
@@ -41,7 +43,13 @@ class LumenApplication : Application() {
         if (discoveryStarted) return
         discoveryStarted = true
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        scope.launch { services.value = AppContainer(this@LumenApplication, scope) }
+        scope.launch {
+            services.value = AppContainer(this@LumenApplication, scope) { windowLaidOut.await() }
+        }
+    }
+
+    fun onWindowLaidOut() {
+        windowLaidOut.complete(Unit)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -56,8 +64,8 @@ class LumenApplication : Application() {
 }
 
 /** Manual dependency wiring; process-wide singletons. */
-class AppContainer(context: Context, private val scope: CoroutineScope) {
-    val apps = AppRepository(context, scope)
+class AppContainer(context: Context, private val scope: CoroutineScope, beforeArtwork: suspend () -> Unit) {
+    val apps = AppRepository(context, scope, beforeArtwork)
     val settings = SettingsRepository(context)
     // Keep HandlerThread startup off the UI thread during the catalog scan.
     val profiler by lazy { HomeProfiler(context) }
