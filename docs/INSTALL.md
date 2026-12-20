@@ -296,7 +296,9 @@ provider content are excluded.
 During a cold app scan, Atrium shows its mark on the first frame while it
 prepares the saved arrangement. This frame is the first display. The separate
 fully drawn measurement waits for the Home screen to request focus. Returning
-to an existing Home skips the launch mark.
+to an existing Home skips the launch mark. For each cold launch, the emulator
+also saves Android's frame timings in `startup-frames-<trial>.txt` alongside
+the launch log.
 
 The launcher's nonessential work waits for smooth frames at the current TV
 refresh rate. During navigation, provider refreshes and speculative downloads

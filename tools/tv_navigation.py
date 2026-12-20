@@ -320,6 +320,9 @@ def measure_launches(out):
         elapsed = cold_start_ms(result)
         drawn = fully_drawn_ms(log, marker) if elapsed else None
         (out / f"launch-{trial}.txt").write_text(result + "\n" + log.rpartition(marker)[2])
+        # Retain frame timestamps to distinguish a quick launch mark from a
+        # slow Home draw. Sample after both timing signals, before force-stop.
+        (out / f"startup-frames-{trial}.txt").write_text(shell(f"dumpsys gfxinfo {APP} framestats"))
         if elapsed is not None:
             starts.append(elapsed)
         if drawn is not None:

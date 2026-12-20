@@ -1,14 +1,19 @@
 package app.lumen.launcher
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.os.PowerManager
+import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.system.HomeOverride
 import app.lumen.feature.home.HomePanel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
@@ -30,12 +35,31 @@ class MainActivity : ComponentActivity() {
         // full screen, its opaque loading, wallpaper and stage layers cover
         // the window. Avoid another full-screen fill behind every frame.
         window.setBackgroundDrawable(null)
-        // Decide before Compose starts. A scan that finishes during composition
-        // must not turn a quick first draw into an entire Home layout.
-        val scanning = savedInstanceState == null && container.home.value.loading
-        setContent { LumenApp(container, homePresses, panelRequests, window, scanning) }
+        if (savedInstanceState == null && container.home.value.loading) {
+            // Let Android draw the existing mark while discovery runs. Defer
+            // Compose initialization until both the first traversal and the
+            // catalog are ready. Home still owns the fully-drawn signal.
+            val mark = ImageView(this).apply {
+                setBackgroundColor(Color.BLACK)
+                scaleType = ImageView.ScaleType.CENTER
+                setImageResource(R.drawable.ic_launcher_foreground)
+            }
+            setContentView(mark)
+            mark.post {
+                lifecycleScope.launch {
+                    container.home.first { !it.loading }
+                    if (!isFinishing) showLauncher(container)
+                }
+            }
+        } else {
+            showLauncher(container)
+        }
         // For the apps' own artwork on the stage. Android stops asking after the user declines twice.
         if (!container.topShelf.hasPermission) requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)
+    }
+
+    private fun showLauncher(container: AppContainer) {
+        setContent { LumenApp(container, homePresses, panelRequests, window) }
     }
 
     override fun onStart() {

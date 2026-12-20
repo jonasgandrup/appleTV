@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,16 +22,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -44,7 +40,6 @@ import app.lumen.feature.settings.SettingsScreen
 import app.lumen.feature.settings.SettingsViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.first
 
 private enum class Destination { Home, Settings }
 
@@ -54,25 +49,7 @@ fun LumenApp(
     homePresses: Flow<Boolean>,
     panelRequests: MutableSharedFlow<HomePanel>,
     window: Window,
-    initialScan: Boolean,
 ) {
-    // Keep the launcher mark visible during cold discovery. No timer or partial
-    // app list. Home's ReportDrawnWhen still waits for the real focus request.
-    var scanning by remember { mutableStateOf(initialScan) }
-    if (scanning) {
-        // The icon is a single ring. Match ic_launcher_foreground at its
-        // intrinsic size without parsing a vector or allocating its cache.
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(Color.Black)
-            drawCircle(Color.White, radius = 17.dp.toPx(), style = Stroke(5.dp.toPx()))
-        }
-        LaunchedEffect(container) {
-            withFrameNanos { }
-            container.home.first { !it.loading }
-            scanning = false
-        }
-        return
-    }
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     val report by container.profiler.report.collectAsStateWithLifecycle()
     val record = destination == Destination.Home && report?.enabled == true
