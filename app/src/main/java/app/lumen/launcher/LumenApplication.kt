@@ -3,6 +3,7 @@ package app.lumen.launcher
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
+import androidx.annotation.MainThread
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.AppRepository
 import app.lumen.core.apps.TopShelfRepository
@@ -30,10 +31,15 @@ class LumenApplication : Application() {
     private val services = MutableStateFlow<AppContainer?>(null)
     val container = services.asStateFlow()
 
-    override fun onCreate() {
-        super.onCreate()
-        // PackageManager, DataStore and the TV provider can initialize while
-        // Android creates the first window. Publish only a complete container.
+    // Service-only starts need no app catalog. Start once, after the first
+    // activity has installed its view, so discovery overlaps the first draw
+    // without competing with window creation and theme initialization.
+    private var discoveryStarted = false
+
+    @MainThread
+    fun startDiscovery() {
+        if (discoveryStarted) return
+        discoveryStarted = true
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch { services.value = AppContainer(this@LumenApplication, scope) }
     }
