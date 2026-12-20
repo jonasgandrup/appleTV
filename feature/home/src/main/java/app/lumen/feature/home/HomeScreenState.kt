@@ -86,6 +86,17 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     /** The requester for [key] if its tile has ever been shown. */
     fun knownFocus(key: String): FocusRequester? = tileFocus[key]
 
+    fun resetRemote() {
+        repeats.reset()
+        backPressed = false
+        quietAt = 0L
+    }
+
+    /** Removed apps must not retain requesters for the life of the launcher. */
+    fun retainFocusTargets(items: Set<String>, packages: Set<String>) {
+        tileFocus.keys.removeAll { it !in items && it !in packages }
+    }
+
     /** Closes whatever is open over the home screen. */
     fun closeOverlays() {
         optionsFor = null
@@ -169,10 +180,11 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
             }
             return when (event.key) {
                 Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown -> {
-                    quietAt = SystemClock.uptimeMillis() + 180L
+                    val now = SystemClock.uptimeMillis()
+                    quietAt = now + 180L
                     val key = event.nativeKeyEvent
                     val vertical = event.key == Key.DirectionUp || event.key == Key.DirectionDown
-                    !repeats.accept(key.keyCode, key.repeatCount, key.eventTime, vertical)
+                    !repeats.accept(key.keyCode, key.repeatCount, key.eventTime, vertical, now)
                 }
                 else -> false
             }

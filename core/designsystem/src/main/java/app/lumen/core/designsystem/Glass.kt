@@ -74,6 +74,8 @@ val LocalGlassBackdrop = compositionLocalOf<ImageBitmap?> { null }
  */
 @Stable
 class LiveFrost(internal val dockMoving: () -> Boolean = { false }) {
+    /** Reduce only the blurred sample during sustained slow motion. */
+    var compactLens by mutableStateOf(false)
     var image by mutableStateOf<ImageBitmap?>(null)
     var previous by mutableStateOf<ImageBitmap?>(null)
     /** How far [image] has faded in over [previous], 0..1. */
@@ -134,9 +136,6 @@ private class LiquidGlassNode(
         fun matches(shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) =
             recordedShape === shape && this.image === image && hasShadow == shadow &&
                 (image == null || (recordedOrigin == origin && recordedWindow == window))
-
-        fun canReuseAtAnotherPosition(shape: GlassShape, image: ImageBitmap) =
-            recordedShape === shape && this.image === image && recordedWindow == window && recordedOrigin != origin
 
         fun record(scope: ContentDrawScope, shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) {
             if (matches(shape, image, shadow)) return
@@ -248,22 +247,9 @@ private class LiquidGlassNode(
             current.graphics.alpha = fade
             drawLayer(current.graphics)
         } else {
-            // The same dock repeatedly lands at two positions, above the
-            // grid and below the stage. Preserve the previous endpoint when
-            // switching between them. Never allocate a second layer for a
-            // horizontal change or a large native 4K surface.
-            val resting = if (clear && tint == LumenColors.GlassTintClear && backdrop != null &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frost != null &&
-                cacheDockEndpoint(size.width, size.height) && layer.canReuseAtAnotherPosition(shape, backdrop)
-            ) {
-                val alternate = fadingLayer ?: GlassLayer()
-                fadingLayer = layer
-                this@LiquidGlassNode.layer = alternate
-                alternate
-            } else layer
-            resting.record(this, shape, backdrop)
-            resting.graphics.alpha = 1f
-            drawLayer(resting.graphics)
+            layer.record(this, shape, backdrop)
+            layer.graphics.alpha = 1f
+            drawLayer(layer.graphics)
         }
         drawContent()
     }
@@ -275,7 +261,7 @@ private class LiquidGlassNode(
             pivotOffset = Offset.Zero
             movingLens = this
         }
-        val small = shape.lensSize
+        val small = if (liveFrost?.compactLens == true) shape.compactSize else shape.lensSize
         lens.scaleX = size.width / small.width
         lens.scaleY = size.height / small.height
         lens.record(shape.density, layoutDirection, small) {
@@ -368,6 +354,7 @@ private class GlassShape(scope: DrawScope, corner: Dp, tint: Color, clear: Boole
     val corners = CornerRadius(radius)
     val rim = glassRimBrush(size)
     val lensSize = movingLensSize(size.width, size.height)
+    val compactSize = movingLensSize(size.width, size.height, compact = true)
     val highlight = Brush.radialGradient(
         listOf(Color.White.copy(alpha = HIGHLIGHT_ALPHA), Color.Transparent),
         center = Offset(size.width * 0.15f, 0f),
@@ -397,15 +384,11 @@ private inline fun DrawScope.withSize(size: Size, crossinline block: DrawScope.(
     }
 }
 
-// Limit the additional RGBA dock texture to roughly 1.5 MiB at 1080p.
-internal fun cacheDockEndpoint(width: Float, height: Float): Boolean =
-    width > 0f && height > 0f && width * height <= 384_000f
-
 // The blurred stage is 160 pixels wide. Sampling it more than three times
 // per texel in motion adds fragment work, particularly on native 4K TVs.
 // Preserve the aspect ratio and leave the rim and resting lens full size.
-internal fun movingLensSize(width: Float, height: Float): IntSize {
-    val step = maxOf(3f, width / 480f)
+internal fun movingLensSize(width: Float, height: Float, compact: Boolean = false): IntSize {
+    val step = maxOf(3f, width / if (compact) 320f else 480f)
     return IntSize((width / step).roundToInt().coerceAtLeast(1), (height / step).roundToInt().coerceAtLeast(1))
 }
 private val LENS_BEND = 18.dp

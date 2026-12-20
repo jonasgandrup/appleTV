@@ -11,12 +11,26 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FrameSchedulingTest {
+    @Test fun adaptiveLensIgnoresIdleGapsAndNeedsSustainedRecovery() {
+        val pressure = MotionPressure()
+        val budget = smoothFrameBudgetNs(60f)
+        repeat(3) { pressure.sample(33_333_333, budget) }
+        pressure.sample(800_000_000, budget)
+        assertFalse(pressure.compact)
+        pressure.sample(33_333_333, budget)
+        repeat(11) { pressure.sample(16_666_667, budget) }
+        assertTrue(pressure.compact)
+        pressure.sample(16_666_667, budget)
+        assertFalse(pressure.compact)
+        repeat(50) { pressure.sample(33_333_333, smoothFrameBudgetNs(30f)) }
+        assertFalse(pressure.compact)
+    }
+
     @Test fun smoothFramesFollowTheActualDisplayPeriod() {
         for (rate in listOf(24f, 30f, 50f, 59.94f, 60f, 120f)) {
             val budget = smoothFrameBudgetNs(rate)

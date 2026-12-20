@@ -2,10 +2,12 @@ package app.lumen.launcher
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.os.Bundle
 import android.os.PowerManager
-import android.widget.ImageView
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
@@ -42,10 +44,20 @@ class MainActivity : ComponentActivity() {
             // Let Android draw the existing mark while discovery runs. Defer
             // Compose initialization until both the first traversal and the
             // catalog are ready. Home still owns the fully-drawn signal.
-            val mark = ImageView(this).apply {
-                setBackgroundColor(Color.BLACK)
-                scaleType = ImageView.ScaleType.CENTER
-                setImageResource(R.drawable.ic_launcher_foreground)
+            // Match ic_launcher_foreground without loading a themed ImageView
+            // and rasterizing a vector into a temporary texture.
+            val mark = object : View(this) {
+                private val dp = resources.displayMetrics.density
+                private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = 5f * dp
+                }
+
+                override fun onDraw(canvas: Canvas) {
+                    canvas.drawColor(Color.BLACK)
+                    canvas.drawCircle(width * 0.5f, height * 0.5f, 17f * dp, ring)
+                }
             }
             setContentView(mark)
             mark.post {

@@ -20,6 +20,12 @@ internal class StageBlend {
     private val buffers = arrayOfNulls<BlendBuffer>(3)
     private var next = 0
 
+    fun clear() {
+        // Recorded display lists may still own the pixels. Never recycle.
+        buffers.fill(null)
+        next = 0
+    }
+
     fun frame(previous: ImageBitmap?, current: ImageBitmap, mix: Float, frost: ImageBitmap?, blur: Float): ImageBitmap {
         val buffer = buffers[next] ?: BlendBuffer().also { buffers[next] = it }
         next = (next + 1) % buffers.size

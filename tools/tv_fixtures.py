@@ -43,10 +43,12 @@ def build_tiles(directory, count=COUNT):
         seed = f"""<activity android:name=".SeedActivity" android:exported="true"/>
                 <provider android:name=".SeedActivity$Posters" android:authorities="{package}.posters"
                     android:exported="true"/>""" if index == 0 else ""
+        hold = f'<instrumentation android:name=".SeedActivity$HeldRight" android:targetPackage="{package}"/>' if index == 0 else ""
         manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
             package="{package}" android:versionCode="1">
             <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
             <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA"/>
+            {hold}
             <application android:hasCode="{str(index == 0).lower()}" android:label="Channel {index:02}"
                 android:icon="@drawable/banner"
                 android:banner="@drawable/banner">

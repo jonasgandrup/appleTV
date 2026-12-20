@@ -417,12 +417,93 @@ def benchmark(label, apk):
         if label == "candidate":
             test_removal(out)
             test_profiler(out)
+        test_hold(out)
     finally:
         (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
         (out / "crashes.txt").write_text(shell("logcat -b crash -d"))
         if "GITHUB_STEP_SUMMARY" in os.environ:
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
                 summary.write((out / "summary.md").read_text())
+
+
+def dock_column(xml):
+    """Use the focused tile's center, independent of title or focus scale."""
+    root = ET.fromstring(xml)
+    focus = root.find(".//node[@focused='true']")
+    if focus is None:
+        raise RuntimeError("No focus on dock")
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", focus.get("bounds")))
+    # 1080p benchmark dock centers are 210, 510, ... 1710.
+    column = round(((left + right) / 2 - 210) / 300)
+    if not 0 <= column < 6 or abs((left + right) / 2 - (210 + column * 300)) > 40:
+        raise RuntimeError(f"Unexpected dock tile bounds: {focus.get('bounds')}")
+    return column
+
+
+def dock_snapshot(out, name):
+    check_focus()
+    xml = shell("uiautomator dump /sdcard/dock.xml >/dev/null && cat /sdcard/dock.xml")
+    (out / f"{name}.xml").write_text(xml)
+    return dock_column(xml)
+
+
+def test_hold(out):
+    shell("input keyevent 4; sleep 1; input keyevent 21 21 21 21 21; sleep 1")
+    if dock_snapshot(out, "before-hold") != 0:
+        raise RuntimeError("Hold must start at the first dock tile")
+    result = shell(f"am instrument -w '{PREFIX}00/.SeedActivity$HeldRight'")
+    (out / "hold.txt").write_text(result)
+    if "hold=complete" not in result:
+        raise RuntimeError(f"Held input failed: {result}")
+    time.sleep(1)
+    end = dock_snapshot(out, "after-hold")
+    shell("input keyevent 21; sleep 1")
+    reverse = dock_snapshot(out, "after-reverse")
+    if end == 0 or reverse != end - 1:
+        raise RuntimeError(f"Held motion or reversal failed: {end} -> {reverse}")
+    print(f"Held Right on {out.name}: {end} columns in 750 ms, reversal landed at {reverse}")
+
+
+def test_wake():
+    """After every timed trial, check same-process resume and remote focus."""
+    out = Path("tv-results/recovery")
+    out.mkdir(exist_ok=True)
+    adb("install", str(APK))
+    shell(f"pm set-permission-flags {APP} {LISTINGS} user-fixed")
+    shell(f"am start -W -n {APP}/.MainActivity")
+    time.sleep(5)
+    pid = shell(f"pidof {APP}")
+    if not pid:
+        raise RuntimeError("Missing recovery process")
+    for run in range(3):
+        # Repeat enough dock and grid transitions to exercise the caches
+        # across several activity stops, outside all timing measurements.
+        shell("for i in 1 2 3 4; do "
+              "input keyevent 22 22 22 21 21 21; sleep 0.3; "
+              "input keyevent 20 20; sleep 0.4; input keyevent 4; sleep 0.6; done")
+        check_focus()
+        try:
+            shell("input keyevent KEYCODE_SLEEP; sleep 2")
+            asleep = shell("dumpsys power")
+            (out / f"power-{run}.txt").write_text(asleep)
+            if not re.search(r"mWakefulness=(Asleep|Dozing)", asleep):
+                raise RuntimeError("Emulator did not enter standby")
+        finally:
+            shell("input keyevent KEYCODE_WAKEUP; sleep 2")
+        # Atrium is sideloaded on this image. Android may show its stock
+        # launcher on wake, just as on a TV without Home redirection.
+        focus = shell("dumpsys window | grep mCurrentFocus")
+        (out / f"wake-{run}.txt").write_text(focus)
+        if APP not in focus:
+            shell(f"am start -W -n {APP}/.MainActivity")
+        shell("sleep 1; input keyevent 21 21 21 21 21; sleep 1")
+        before = dock_snapshot(out, f"before-{run}")
+        shell("input keyevent 22; sleep 1")
+        after = dock_snapshot(out, f"after-{run}")
+        if (before, after) != (0, 1) or shell(f"pidof {APP}") != pid:
+            raise RuntimeError(f"Lost process or remote focus on wake {run}")
+        (out / f"memory-{run}.txt").write_text(shell(f"dumpsys meminfo {APP}"))
+        print(f"Wake {run + 1} passed, redirected={APP not in focus}, remote moved one tile")
 
 
 def build_order(comparison, run):
@@ -467,6 +548,8 @@ def main():
             failures.append(error)
     if failures:
         raise failures[0]
+    adb("uninstall", APP)
+    test_wake()
 
 
 if __name__ == "__main__":

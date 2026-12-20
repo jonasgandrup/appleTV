@@ -47,3 +47,21 @@ internal suspend fun awaitNavigationIdle(
         }
     }
 }
+
+/**
+ * Sample only adjacent frames during real motion. A few late frames can
+ * lower the cost of the next transition. Require sustained recovery so
+ * alternating fast and slow frames don't keep resizing a GPU texture.
+ */
+internal class MotionPressure {
+    private var score = 0
+    var compact = false
+        private set
+
+    fun sample(gapNs: Long, budgetNs: Long) {
+        if (gapNs !in 1..250_000_000L) return
+        score = if (gapNs > budgetNs) minOf(12, score + 3) else maxOf(0, score - 1)
+        if (score == 12) compact = true
+        if (score == 0) compact = false
+    }
+}

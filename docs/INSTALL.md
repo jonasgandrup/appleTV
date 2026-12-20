@@ -310,8 +310,27 @@ refresh rate. During navigation, provider refreshes and speculative downloads
 give the remote a brief head start. Continuous input can defer a refresh for
 up to 700 ms. While moving, the dock samples its blurred background at up to
 480 pixels across, including at native 4K. The resting dock stays sharp.
-On Android 13 and later, a second resting position can reuse a cached
-dock texture if it fits within 384,000 pixels (about 1.5 MiB).
+On Android 13 and later, repeated late frames during movement lower this
+limit to 320 pixels. Twelve consecutive on-time frames restore the higher
+budget. The rim and tiles stay at full resolution. The controller runs
+independently of the optional performance recorder. Leaving Home clears
+inactive stage images and scratch buffers without recycling visible art.
+
+Held directions use the remote’s repeat timestamps. Atrium rejects queued
+repeats older than 160 ms and clears held state on pause. A new tap always
+gets through. The emulator test sends a 750 ms hold with eight repeats and
+checks the focused tile before and after reversing. After the measured runs,
+it exercises the candidate through three standby cycles and checks process
+survival and focus after wake. If the stock launcher takes over, the test
+records that result and reopens Atrium before checking input.
+
+The paired CI run adds a regression table to the job summary. It compares
+the candidate with every reference using medians across the same runs.
+GitHub flags a warning when a slowdown exceeds both an absolute and a
+relative limit in `tools/tv_regressions.py`. For example, median input
+latency must increase by at least 8 ms and 10%. Missing trials fail the
+check. Review warnings against the raw data and repeat on hardware before
+drawing conclusions about small differences.
 
 ## Performance on your TV
 

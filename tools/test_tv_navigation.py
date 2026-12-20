@@ -202,3 +202,29 @@ class LaunchTimeTest(unittest.TestCase):
         self.assertEqual(405, fully_drawn_ms("launch-1\n" + prior, "launch-1"))
         log = prior + "launch-2\nFully drawn app.lumen.launcher/.MainActivity: +1s072ms"
         self.assertEqual(1072, fully_drawn_ms(log, "launch-2"))
+
+
+class RegressionTest(unittest.TestCase):
+    def test_requires_both_relative_and_absolute_regressions(self):
+        from tv_regressions import regressed
+        self.assertFalse(regressed("Remote median", 30, 35))
+        self.assertFalse(regressed("Remote median", 200, 210))
+        self.assertTrue(regressed("Remote median", 80, 88))
+        self.assertFalse(regressed("Remote median", 90, 70))
+
+    def test_missing_cold_launch_fails_before_comparing(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tv_regressions import metrics
+        with TemporaryDirectory() as root:
+            for index in range(1, 6):
+                (Path(root) / f"launch-{index}.txt").write_text("Status: error")
+            with self.assertRaisesRegex(ValueError, "cold launch"):
+                metrics(Path(root))
+
+    def test_held_remote_focus_uses_center_of_scaled_tile(self):
+        from tv_navigation import dock_column
+        self.assertEqual(0, dock_column('<root><node focused="true" bounds="[70,730][350,910]"/></root>'))
+        self.assertEqual(5, dock_column('<root><node focused="true" bounds="[1580,730][1840,910]"/></root>'))
+        with self.assertRaises(RuntimeError):
+            dock_column("<root/>")

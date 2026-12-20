@@ -5,10 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MovingLensTest {
-    @Test fun endpointCacheIsBoundedToOneExtraHdDock() {
-        assertEquals(true, cacheDockEndpoint(1840f, 208f))
-        assertEquals(false, cacheDockEndpoint(3680f, 416f))
-        assertEquals(false, cacheDockEndpoint(0f, 0f))
+    @Test fun slowFramesReduceOnlyTheLargerMovingSamples() {
+        assertEquals(IntSize(320, 36), movingLensSize(1840f, 208f, compact = true))
+        assertEquals(IntSize(320, 36), movingLensSize(3680f, 416f, compact = true))
+        assertEquals(IntSize(300, 48), movingLensSize(900f, 144f, compact = true))
     }
 
     @Test fun limitsMovingGlassCostAtNative4kWithoutStretching() {

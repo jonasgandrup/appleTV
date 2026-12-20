@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.ShelfArt
@@ -51,6 +52,7 @@ import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.WallpaperBackground
 import app.lumen.core.designsystem.backgroundFrosted
 import app.lumen.core.designsystem.blurred
+import app.lumen.core.designsystem.prepareFrostShader
 import app.lumen.core.designsystem.renderGradient
 import app.lumen.core.settings.GradientPreset
 import app.lumen.core.settings.Wallpaper
@@ -235,6 +237,7 @@ internal fun Backdrop(
             val washedOut = glow == null && art != null && isWashedOut(art)
             val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
             val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()
+            if (background != null) prepareFrostShader()
             baked.prepareToDraw()
             background?.prepareToDraw()
             StageImages(baked.asImageBitmap(), background?.asImageBitmap())
@@ -279,6 +282,14 @@ internal fun Backdrop(
     // to cover the screen. A full-size photo wallpaper stays outside this layer.
     val stage = rememberGraphicsLayer()
     val blend = remember { StageBlend() }
+    // Keep the visible images for instant wake. Release off-screen stages
+    // and scratch buffers when another activity owns the screen.
+    LifecycleStartEffect(recent) {
+        onStopOrDispose {
+            recent.clear()
+            blend.clear()
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         if (wallpaper is Wallpaper.Image && !coversWallpaper) WallpaperBackground(wallpaper, Modifier.fillMaxSize())
         Spacer(

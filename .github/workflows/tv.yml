@@ -150,6 +150,7 @@ jobs:
           echo "57f1f64decc7be0b8251d9ad15e2917efbb737c0ca7b320ad3211a419f3f20cf  $processor" | sha256sum --check
           chmod +x "$processor"
           python3 tools/display_pacing.py "$processor"
+          python3 tools/tv_regressions.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

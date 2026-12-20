@@ -1,6 +1,8 @@
 package test.atrium.tile00;
 
 import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -10,7 +12,11 @@ import android.media.tv.TvContract.WatchNextPrograms;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Log;
+import android.view.InputDevice;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 
 /** Runs only inside the disposable emulator fixture, never inside Atrium. */
 public final class SeedActivity extends Activity {
@@ -36,6 +42,39 @@ public final class SeedActivity extends Activity {
             Log.i("AtriumFixture", "Inserted " + inserted);
         }
         finish();
+    }
+
+    /** A single held D-pad button, including repeat counts, instead of a
+     * succession of taps. Run via am instrument on the fixture APK only. */
+    public static final class HeldRight extends Instrumentation {
+        @Override public void onCreate(Bundle args) {
+            super.onCreate(args);
+            start();
+        }
+
+        @Override public void onStart() {
+            UiAutomation ui = getUiAutomation();
+            long start = SystemClock.uptimeMillis();
+            boolean ok = send(ui, start, 0, KeyEvent.ACTION_DOWN, 0);
+            try {
+                for (int repeat = 1; repeat <= 8; repeat++) {
+                    ok &= send(ui, start, 350 + 50 * (repeat - 1), KeyEvent.ACTION_DOWN, repeat);
+                }
+            } finally {
+                ok &= send(ui, start, 750, KeyEvent.ACTION_UP, 0);
+            }
+            Bundle result = new Bundle();
+            result.putString("hold", ok ? "complete" : "failed");
+            finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+        }
+
+        private boolean send(UiAutomation ui, long start, int offset, int action, int repeat) {
+            long when = start + offset;
+            SystemClock.sleep(Math.max(0, when - SystemClock.uptimeMillis()));
+            return ui.injectInputEvent(new KeyEvent(start, when, action, KeyEvent.KEYCODE_DPAD_RIGHT,
+                    repeat, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                    repeat == 1 ? KeyEvent.FLAG_LONG_PRESS : 0, InputDevice.SOURCE_DPAD), false);
+        }
     }
 
     /** Serve the same bundled JPEG at six distinct, stable episode URLs.

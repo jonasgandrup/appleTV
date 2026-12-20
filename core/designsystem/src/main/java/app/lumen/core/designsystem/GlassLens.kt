@@ -13,6 +13,12 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.IntSize
 
+/** Called by the stage worker. Only construct shaders here, never mutate
+ * uniforms or texture bindings off the UI thread. */
+fun prepareFrostShader() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassLens.prepare()
+}
+
 /**
  * Frost bent the way a thick sheet of glass bends light: near the edge each pixel looks further
  * outward, in one smooth curve, and catches a little light. Past the bend the frost is drawn as it is.
@@ -22,10 +28,17 @@ import androidx.compose.ui.unit.IntSize
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal object GlassLens {
-    private val bentFrost = RuntimeShader(BENT_FROST_SHADER)
-    private val bentFrostBrush = ShaderBrush(bentFrost)
-    private val light = RuntimeShader(EDGE_LIGHT_SHADER)
-    private val lightBrush = ShaderBrush(light)
+    // Compile the edge-only effect independently. A clock drawn before
+    // the first background arrives shouldn't compile the full lens too.
+    private val bentFrost by lazy { RuntimeShader(BENT_FROST_SHADER) }
+    private val bentFrostBrush by lazy { ShaderBrush(bentFrost) }
+    private val light by lazy { RuntimeShader(EDGE_LIGHT_SHADER) }
+    private val lightBrush by lazy { ShaderBrush(light) }
+
+    fun prepare() {
+        bentFrostBrush
+    }
+
     private val frosts = object : LinkedHashMap<Pair<ImageBitmap, IntSize>, BitmapShader>(MAX_FROSTS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<ImageBitmap, IntSize>, BitmapShader>?) =
             size > MAX_FROSTS
@@ -111,8 +124,9 @@ float edgeAt(float2 coord, out float2 outward) {
     float2 p = coord - size * 0.5;
     float2 q = abs(p) - size * 0.5 + radius;
     float2 corner = max(q, 0.0);
-    outward = corner.x + corner.y > 0.0 ? normalize(corner) * sign(p) : float2(0.0);
-    float depth = radius - length(corner) - min(max(q.x, q.y), 0.0);
+    float extent = length(corner);
+    outward = extent > 0.0 ? (corner / extent) * sign(p) : float2(0.0);
+    float depth = radius - extent - min(max(q.x, q.y), 0.0);
     return 1.0 - clamp(depth / bend, 0.0, 1.0);
 }
 
