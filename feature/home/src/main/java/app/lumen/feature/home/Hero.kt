@@ -309,9 +309,11 @@ internal fun Backdrop(
                 // A backdrop fade finishing behind the grid cannot change
                 // the fully frosted image. Avoid subscribing to its clock.
                 if (blur == 1f && frosted != null) {
-                    // The grid moves over a stationary, already uploaded image.
-                    // Keep the same display list across scroll starts and stops.
-                    drawImage(frosted, dstSize = stretched)
+                    if (ui.scroll.state.isScrollInProgress && ui.motionPressure.compact && !frosted.hasAlpha) {
+                        mesh.value.draw(this, frosted)
+                    } else {
+                        drawImage(frosted, dstSize = stretched)
+                    }
                     return@drawBehind
                 }
                 val image = current
