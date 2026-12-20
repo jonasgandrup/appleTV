@@ -128,3 +128,52 @@ during vertical movement only when under frame pressure.
 | Dock 320 × 36 overlap | 0.139 | 0.072 | -48.1% |
 | Dock 320 × 36 prepared | 0.342 | 0.274 | -19.8% |
 | Dock 320 × 36 cold | 0.337 | 0.675 | +100.0% |
+
+### Android TV emulator comparison
+
+Original `a8813a2` and candidate `76bff22`, R8 releases, Android TV 14
+x86 at 1280 × 720, SwiftShader and software CPU emulation without KVM.
+Seven fixture apps, listings disabled, same emulator and app data. This
+machine often took longer to complete a single frame than the whole 145 ms
+dock fade. Every measured frame missed its deadline. Android can skip
+intermediate animation frames under these conditions.
+
+For each pass, inject Right, Right, Left, Left three times in a single
+`cmd input keyevent` call. Allow three seconds to settle. Count consecutive
+SurfaceFlinger presentations for the activity after the gfxinfo reset,
+including gaps within the pass. Never bridge two passes. Reproduce the
+sequence from the first dock tile with at least three apps in view, after
+warming the apps and dismissing any prompts.
+
+```sh
+python3 tools/measure_dock.py emulator-5554 --rapid --runs 5
+```
+
+The first set ran the candidate first. The second reversed that order.
+Each five-pass set followed one unmeasured burst. The three-pass exploratory
+runs and post-install warmups are separate from these sets. An earlier
+console-key trial failed to produce reliable input and was discarded.
+The launcher had focus after startup even when Android's launch wait timed out.
+
+| Rapid horizontal navigation | Original | Candidate |
+|---|---:|---:|
+| FPS, first five passes | 4.981 | 5.163 |
+| FPS, second five passes | 4.844 | 4.490 |
+| Presentation intervals, all ten | 286 | 299 |
+| FPS, total intervals / total time | 4.912 | 4.827 |
+| Median of ten pass FPS values | 5.153 | 5.240 |
+| p95 presentation gap | 409.9 ms | 384.9 ms |
+| Worst presentation gap | 3,686.9 ms | 995.4 ms |
+| Median HWUI frame completion | 246.4 ms | 291.4 ms |
+| p95 HWUI frame completion | 579.9 ms | 659.0 ms |
+
+The long pause in the original is included. Its cause is unknown. A separate
+slower sequence using individual input commands and 350 ms sleeps gave
+different results. Median HWUI completion fell from 361.2 to 341.9 ms over
+three four-tap dock passes and from 446.6 to 387.5 ms over two Down/Up passes.
+HWUI duration includes queued work and does not measure displayed FPS.
+Input-tagged frame durations also varied and cannot isolate a press from
+its release or measure remote-to-display latency.
+
+There is no consistent end-to-end speedup on this emulator. Use the physical
+test protocol above before drawing conclusions about Chromecast performance.

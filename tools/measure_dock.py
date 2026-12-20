@@ -7,6 +7,7 @@ import argparse
 import re
 import shlex
 import statistics
+import time
 
 from measure_vertical import APP, LAYER, report, shell
 from tv_navigation import frame_times
@@ -27,21 +28,36 @@ def check_focus(serial):
         raise SystemExit("Open Atrium and focus the first dock tile.")
 
 
-def measure(serial):
+def burst(serial):
+    # One shell command removes most of the process startup gaps on a
+    # software emulator. Keep the four-tap hardware history separate.
+    shell(serial, "cmd input keyevent" + " 22 22 21 21" * 3)
+    time.sleep(3)
+
+
+def measure(serial, rapid=False):
     check_focus(serial)
     layers = shell(serial, "dumpsys SurfaceFlinger --list").splitlines()
     matches = [line for line in layers if line.startswith(LAYER)]
     if len(matches) != 1:
         raise SystemExit("Expected one visible Atrium surface.")
-    output = shell(serial, f"""dumpsys gfxinfo {APP} reset >/dev/null
-        sleep 0.3
-        for key in 22 22 21 21; do input keyevent $key; sleep 0.26; done
-        sleep 0.9
-        dumpsys gfxinfo {APP} framestats
-        echo SURFACE
-        dumpsys SurfaceFlinger --latency {shlex.quote(matches[0])}""")
+    if rapid:
+        shell(serial, f"dumpsys gfxinfo {APP} reset >/dev/null")
+        burst(serial)
+        output = shell(serial, f"""dumpsys SurfaceFlinger --latency {shlex.quote(matches[0])}
+            echo FRAMESTATS
+            dumpsys gfxinfo {APP} framestats""")
+        latency, dump = output.split("FRAMESTATS\n")
+    else:
+        output = shell(serial, f"""dumpsys gfxinfo {APP} reset >/dev/null
+            sleep 0.3
+            for key in 22 22 21 21; do input keyevent $key; sleep 0.26; done
+            sleep 0.9
+            dumpsys gfxinfo {APP} framestats
+            echo SURFACE
+            dumpsys SurfaceFlinger --latency {shlex.quote(matches[0])}""")
+        dump, latency = output.split("SURFACE\n")
     check_focus(serial)
-    dump, latency = output.split("SURFACE\n")
     start = int(re.search(r"Stats since: (\d+)ns", dump)[1])
     jank = int(re.search(r"Janky frames: (\d+)", dump)[1])
     count = int(re.search(r"Total frames rendered: (\d+)", dump)[1])
@@ -55,14 +71,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial", help="Device identifier from adb devices")
     parser.add_argument("--runs", type=int, default=4)
+    parser.add_argument("--rapid", action="store_true",
+                        help="Warm up once, then send twelve taps per pass in a single command")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
     period = int(shell(args.serial, "dumpsys SurfaceFlinger --latency | head -1"))
     if period <= 0:
         raise SystemExit("No display refresh period available.")
-    passes = [measure(args.serial) for _ in range(args.runs)]
-    report("Horizontal", [gap for gaps, *_ in passes for gap in gaps], period / 1e6)
+    if args.rapid:
+        check_focus(args.serial)
+        burst(args.serial)
+    passes = [measure(args.serial, args.rapid) for _ in range(args.runs)]
+    report("Rapid horizontal" if args.rapid else "Horizontal", [gap for gaps, *_ in passes for gap in gaps], period / 1e6)
     missed = sum(row[1] for row in passes)
     total = sum(row[2] for row in passes)
     times = [ms for row in passes for ms in row[3]]

@@ -158,6 +158,20 @@ class SettingsNavigationTest(unittest.TestCase):
 
 
 class DockTimingTest(unittest.TestCase):
+    def test_rapid_pass_uses_one_balanced_burst_and_separate_frame_history(self):
+        from unittest.mock import patch
+        import measure_dock as dock
+
+        latency = "16666666\n" + "".join(f"0 {ms * 1000000} 0\n" for ms in range(10, 140, 16))
+        dump = ("Stats since: 10000000ns\nJanky frames: 2\nTotal frames rendered: 7\n"
+                "Flags,IntendedVsync,FrameCompleted\n" +
+                "".join(f"0,{ms * 1000000},{(ms + 8) * 1000000}\n" for ms in range(26, 130, 16)))
+        replies = [dock.APP, dock.LAYER + "9", "", "", latency + "FRAMESTATS\n" + dump, dock.APP]
+        with patch.object(dock, "shell", side_effect=replies) as shell, patch.object(dock.time, "sleep"):
+            gaps, missed, count, frames = dock.measure("emulator-5554", rapid=True)
+        self.assertEqual(shell.call_args_list[3].args[1], "cmd input keyevent" + " 22 22 21 21" * 3)
+        self.assertEqual((gaps, missed, count, frames), ([16] * 7, 2, 7, [8] * 7))
+
     def test_excludes_old_and_pending_frames_and_keeps_stalls(self):
         from measure_dock import display_gaps
         latency = "16683333\n" + "".join(
