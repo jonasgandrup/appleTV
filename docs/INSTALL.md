@@ -298,6 +298,8 @@ provider content are excluded.
 
 ## Startup and frame pacing
 
+See the [Chromecast performance history](CHROMECAST_PERFORMANCE.md) for measured results across releases.
+
 During a cold app scan, Atrium shows its mark on the first frame while it
 prepares the saved arrangement. This frame is the first display. The separate
 fully drawn measurement waits for the Home screen to request focus. Returning
@@ -312,11 +314,14 @@ refresh rate. During navigation, provider refreshes and speculative downloads
 give the remote a brief head start. Continuous input can defer a refresh for
 up to 700 ms. While moving, the dock samples its blurred background at up to
 480 pixels across, including at native 4K. The resting dock stays sharp.
-On Android 13 and later, repeated late frames during movement lower this
-limit to 320 pixels. For opaque stage images, this mode blends the blurred
-sample in a small software bitmap to avoid an extra GPU render pass. It
-measures existing dock draws without scheduling additional frames.
-During fades and scrolling in this mode, the renderer interpolates colors
+When moving between dock tiles, focus starts immediately. The cached
+backdrop waits for the outgoing recommendations to fade before changing
+the glass. A quick reversal cancels the pending background change.
+On Android 13 and later, the stationary dock blends opaque backdrops in
+a small software bitmap during fades to avoid an extra GPU render pass.
+Repeated late frames during movement reduce the sample width to 320 pixels.
+The controller measures existing dock draws without scheduling extra frames.
+During fades and scrolling in this reduced mode, the renderer interpolates colors
 from a grid over the opaque blurred backdrop. At rest it draws the original
 bitmap. Twelve consecutive on-time frames restore the higher budget. The rim and tiles stay at full resolution. The controller runs
 independently of the optional performance recorder. Leaving Home clears

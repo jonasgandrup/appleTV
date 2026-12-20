@@ -228,8 +228,15 @@ private class LiquidGlassNode(
             // Android's frame timestamp stays constant across repeated
             // recordings in one traversal. Never request a frame to sample it.
             val reduced = frost.compactAt(currentValueOf(LocalView).drawingTime * 1_000_000L)
-            if (reduced && live != null && !live.hasAlpha && previous?.hasAlpha != true) {
-                val small = shape.compactSize
+            // The dock stays in place during a horizontal fade. Blend its soft
+            // artwork once in the rotating bitmap instead of queueing a GPU
+            // render pass before every frame. Keep the rim at full resolution.
+            val stationaryFade = previous != null && !frost.dockMoving()
+            if (stationaryFade && fade == 0f && layer.matches(shape, previous)) {
+                layer.graphics.alpha = 1f
+                drawLayer(layer.graphics)
+            } else if ((reduced || stationaryFade) && live != null && !live.hasAlpha && previous?.hasAlpha != true) {
+                val small = if (reduced) shape.compactSize else shape.lensSize
                 val buffer = compact?.takeIf { it.size == small }
                     ?: CompactDock(small).also { compact = it }
                 val frame = buffer.frame(live, previous, fade, origin, window, size, shape.radius)

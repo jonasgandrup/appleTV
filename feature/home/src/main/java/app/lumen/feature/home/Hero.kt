@@ -228,7 +228,13 @@ internal fun Backdrop(
         val key = StageKey(preset, art, glow, accent)
         val cached = recent[key]
         if (cached != null) {
-            ready.value = StageTransition(cached, CACHED_FADE_MS)
+            // While crossing the dock, give the lift and outgoing shelf the
+            // first frames. A new target cancels the wait, not the current
+            // blend. A program selection within the shelf still fades at once.
+            val dockChange = current != null && current !== cached.image &&
+                ui.dockHasFocus && !ui.browsingBelow
+            if (dockChange) delay(DOCK_FADE_SETTLE_MS)
+            ready.value = StageTransition(cached, if (dockChange) DOCK_FADE_MS else CACHED_FADE_MS)
             return@LaunchedEffect
         }
         // Keep the longer debounce for CPU work on a new app or program.
@@ -317,7 +323,10 @@ internal fun Backdrop(
                 }
                 val mix = fade.value
                 val outgoing = if (mix < 1f) previous else null
-                if (mix == 1f && blur == 0f) {
+                if (mix == 0f && blur == 0f && outgoing != null) {
+                    // A zero-weight blend is still the outgoing frame.
+                    drawImage(outgoing, dstSize = stretched)
+                } else if (mix == 1f && blur == 0f) {
                     drawImage(image, dstSize = stretched)
                 } else if (!image.hasAlpha && image.width == STAGE_BLUR_WIDTH && image.height == STAGE_BLUR_HEIGHT &&
                     (mix == 1f || outgoing?.hasAlpha == false)
@@ -459,6 +468,10 @@ private const val PHOTO_OVERLAY_WIDTH = 240
 private const val PHOTO_OVERLAY_HEIGHT = 135
 /** Finish near the end of the focus spring so the full scene can settle together. */
 private const val CACHED_FADE_MS = 110
+// Let the outgoing shelf (90 ms) and its replacement layout settle.
+// Finish with the incoming row so the next tap needn't queue behind the fade.
+private const val DOCK_FADE_SETTLE_MS = 145L
+private const val DOCK_FADE_MS = 145
 private const val BACKDROP_FADE_MS = 200
 
 private data class StageTransition(val images: StageImages, val durationMs: Int)
