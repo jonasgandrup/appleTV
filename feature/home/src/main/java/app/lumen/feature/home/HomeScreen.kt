@@ -12,13 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -43,9 +40,7 @@ import app.lumen.core.designsystem.LumenType
 import app.lumen.core.designsystem.liquidGlass
 import app.lumen.core.designsystem.rememberFrostedWallpaper
 import app.lumen.core.settings.Wallpaper
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** The dock, plus a peek of what's below it, as on tvOS, where the tops of the next row hint at more. */
@@ -86,18 +81,11 @@ fun HomeScreen(
                 ?: state.allApps.firstOrNull()
         }
     }
-    // Let remote focus and the tile spring run before updating the shelf and
-    // backdrop. Repeated presses cancel work for apps the user only passes.
-    val hero = remember { mutableStateOf(focused.value) }
-    LaunchedEffect(focused) {
-        snapshotFlow { focused.value }.collectLatest { app ->
-            if (hero.value?.packageName != app?.packageName && app != null) delay(32)
-            hero.value = app
-        }
-    }
-    val shelfArt = rememberShelfArt(hero, state.settings.ambientBackdrop, state.settings.removedPrograms, viewModel, ui)
+    // A cached backdrop can start with the tile lift. Only cache misses
+    // and provider reads need to wait for focus to settle.
+    val shelfArt = rememberShelfArt(focused, state.settings.ambientBackdrop, state.settings.removedPrograms, viewModel, ui)
     // The focused app's own art, once it has arrived; the last app's stays out of it until then.
-    val heroArt = remember { derivedStateOf { shelfArt.value?.takeIf { it.packageName == hero.value?.packageName } } }
+    val heroArt = remember { derivedStateOf { shelfArt.value?.takeIf { it.packageName == focused.value?.packageName } } }
     // An app with only thumbnails lights the stage with the one in focus, or else its first.
     val stageGlow = remember {
         derivedStateOf {
@@ -202,7 +190,7 @@ fun HomeScreen(
             val placeStage = remember(ui) { derivedStateOf { !ui.browsingBelow || stageAlpha.value > 0f } }
 
             StageBackdrop(
-                hero = hero,
+                hero = focused,
                 wallpaper = state.settings.wallpaper,
                 ambient = state.settings.ambientBackdrop && !state.settings.performanceMode,
                 glow = stageGlow,

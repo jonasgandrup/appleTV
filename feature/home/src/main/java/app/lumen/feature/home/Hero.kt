@@ -57,8 +57,10 @@ import app.lumen.core.settings.Wallpaper
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
@@ -183,7 +185,7 @@ internal fun rememberShelfArt(
     return art
 }
 
-private const val SHELF_ART_SETTLE_MS = 250L
+private const val SHELF_ART_SETTLE_MS = 280L
 private const val SHELF_ART_RECHECK_MS = 20_000L
 
 /**
@@ -217,16 +219,14 @@ internal fun Backdrop(
     var coversWallpaper by remember { mutableStateOf(false) }
     // Going back to an app shows the stage it had, rather than blurring its picture all over again.
     val recent = remember { RecentStages() }
-    var ready by remember { mutableStateOf<StageImages?>(null) }
-    var warm by remember { mutableStateOf(false) }
+    // Deliver a cache hit to the animator without waiting for another
+    // composition. A miss can load while the previous fade finishes.
+    val ready = remember { MutableStateFlow<StageTransition?>(null) }
     LaunchedEffect(preset, art, glow, accent) {
         val key = StageKey(preset, art, glow, accent)
-        // Home already waits for focus to settle. On a hit, begin blending
-        // now so this transition is less likely to overlap the next key.
         val cached = recent[key]
         if (cached != null) {
-            warm = true
-            ready = cached
+            ready.value = StageTransition(cached, CACHED_FADE_MS)
             return@LaunchedEffect
         }
         // Keep the longer debounce for CPU work on a new app or program.
@@ -240,42 +240,39 @@ internal fun Backdrop(
             StageImages(baked.asImageBitmap(), background?.asImageBitmap())
         }
         recent[key] = result
-        warm = false
-        ready = result
+        ready.value = StageTransition(result, BACKDROP_FADE_MS)
     }
 
-    LaunchedEffect(ready) {
-        val images = ready ?: return@LaunchedEffect
-        val next = images.image
-        val opaque = !next.hasAlpha
-        val outgoing = current
-        if (next === outgoing) return@LaunchedEffect
-        // At a fast second press start from the visible blend instead of
-        // jumping to the first target. The snapshot outlives the rotating buffers.
-        val old = previous
-        val from = if (old != null && outgoing != null && fade.value < 1f &&
-            !old.hasAlpha && !outgoing.hasAlpha && outgoing.width == STAGE_BLUR_WIDTH &&
-            outgoing.height == STAGE_BLUR_HEIGHT
-        ) {
-            snapshotStage(old, outgoing, fade.value)
-        } else outgoing
-        coversWallpaper = coversWallpaper && opaque
-        previous = from
-        current = next
-        frost.previous = from?.takeUnless { it.hasAlpha }
-        frost.image = next.takeIf { opaque }
-        frost.background = images.background
-        if (from != null) {
-            frost.fade = 0f
-            fade.snapTo(0f)
-            // Cached dock colors can settle with the focus spring. A new
-            // image appearing after a fetch gets the longer reveal.
-            val duration = if (warm) CACHED_FADE_MS else BACKDROP_FADE_MS
-            fade.animateTo(1f, tween(duration)) { frost.fade = value }
+    LaunchedEffect(ready, frost) {
+        ready.filterNotNull().distinctUntilChangedBy { it.images }.collectLatest { (images, duration) ->
+            val next = images.image
+            val opaque = !next.hasAlpha
+            val outgoing = current
+            if (next === outgoing) return@collectLatest
+            // At a fast second press start from the visible blend instead of
+            // jumping to the first target. The snapshot outlives the rotating buffers.
+            val old = previous
+            val from = if (old != null && outgoing != null && fade.value < 1f &&
+                !old.hasAlpha && !outgoing.hasAlpha && outgoing.width == STAGE_BLUR_WIDTH &&
+                outgoing.height == STAGE_BLUR_HEIGHT
+            ) {
+                snapshotStage(old, outgoing, fade.value)
+            } else outgoing
+            coversWallpaper = coversWallpaper && opaque
+            previous = from
+            current = next
+            frost.previous = from?.takeUnless { it.hasAlpha }
+            frost.image = next.takeIf { opaque }
+            frost.background = images.background
+            if (from != null) {
+                frost.fade = 0f
+                fade.snapTo(0f)
+                fade.animateTo(1f, tween(duration)) { frost.fade = value }
+            }
+            previous = null
+            frost.previous = null
+            coversWallpaper = opaque
         }
-        previous = null
-        frost.previous = null
-        coversWallpaper = opaque
     }
 
     // Crossfade the small blurred images at source resolution. Only the result needs
@@ -441,8 +438,10 @@ private const val STAGE_MAX_GAIN = 1.8f
 private const val PHOTO_OVERLAY_WIDTH = 240
 private const val PHOTO_OVERLAY_HEIGHT = 135
 /** Finish near the end of the focus spring so the full scene can settle together. */
-private const val CACHED_FADE_MS = 140
+private const val CACHED_FADE_MS = 110
 private const val BACKDROP_FADE_MS = 200
+
+private data class StageTransition(val images: StageImages, val durationMs: Int)
 
 private class StageImages(val image: ImageBitmap, val background: ImageBitmap?)
 
@@ -462,4 +461,4 @@ private class RecentStages : LinkedHashMap<StageKey, StageImages>(MAX_RECENT_STA
 /** A top row of six, and a couple more. */
 private const val MAX_RECENT_STAGES = 8
 // Let the row finish swapping before recording new glass layers.
-private const val BACKDROP_SETTLE_MS = 135L
+private const val BACKDROP_SETTLE_MS = 165L

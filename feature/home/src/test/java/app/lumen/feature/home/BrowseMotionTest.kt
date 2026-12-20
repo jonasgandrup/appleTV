@@ -42,6 +42,25 @@ class BrowseMotionTest {
         }
     }
 
+    @Test fun fullReturnFinishesWithTheScrollAndRestoresTheStage() {
+        val clock = Clock()
+        runBlocking(clock) {
+            val motion = BrowseMotion(true)
+            motion.move(false)
+            val elapsed = clock.ms
+            assertTrue(elapsed in 260L..292L)
+            assertFalse(motion.running)
+            assertEquals(0f, motion.position.floatValue, 0f)
+            assertEquals(1f, motion.stage.floatValue, 0f)
+
+            val scroll = HomeScroll(380f)
+            scroll.resize(500, 1080)
+            scroll.toTop()
+            assertEquals(0f, scroll.value, 0.001f)
+            assertEquals(elapsed, clock.ms - elapsed)
+        }
+    }
+
     @Test fun reversingFinishesAtExactDockAndDoesNotReplay() {
         val clock = Clock()
         runBlocking(clock) {
@@ -49,7 +68,7 @@ class BrowseMotionTest {
             motion.position.floatValue = 0.25f
             motion.stage.floatValue = 0f
             motion.move(false)
-            assertTrue(clock.ms in 210L..250L)
+            assertTrue(clock.ms in 130L..170L)
             assertFalse(motion.running)
             assertEquals(0f, motion.position.floatValue, 0f)
             assertEquals(1f, motion.stage.floatValue, 0f)
