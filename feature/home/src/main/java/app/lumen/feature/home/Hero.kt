@@ -218,25 +218,30 @@ internal fun Backdrop(
     // Going back to an app shows the stage it had, rather than blurring its picture all over again.
     val recent = remember { RecentStages() }
     var ready by remember { mutableStateOf<StageImages?>(null) }
+    var warm by remember { mutableStateOf(false) }
     LaunchedEffect(preset, art, glow, accent) {
         val key = StageKey(preset, art, glow, accent)
         // Home already waits for focus to settle. On a hit, begin blending
         // now so this transition is less likely to overlap the next key.
         val cached = recent[key]
         if (cached != null) {
+            warm = true
             ready = cached
             return@LaunchedEffect
         }
         // Keep the longer debounce for CPU work on a new app or program.
         if (current != null) delay(BACKDROP_SETTLE_MS)
-        ready = withContext(Dispatchers.Default) {
+        val result = withContext(Dispatchers.Default) {
             val washedOut = glow == null && art != null && isWashedOut(art)
             val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
             val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()
             baked.prepareToDraw()
             background?.prepareToDraw()
             StageImages(baked.asImageBitmap(), background?.asImageBitmap())
-        }.also { recent[key] = it }
+        }
+        recent[key] = result
+        warm = false
+        ready = result
     }
 
     LaunchedEffect(ready) {
@@ -263,7 +268,10 @@ internal fun Backdrop(
         if (from != null) {
             frost.fade = 0f
             fade.snapTo(0f)
-            fade.animateTo(1f, tween(BACKDROP_FADE_MS)) { frost.fade = value }
+            // Cached dock colors can settle with the focus spring. A new
+            // image appearing after a fetch gets the longer reveal.
+            val duration = if (warm) CACHED_FADE_MS else BACKDROP_FADE_MS
+            fade.animateTo(1f, tween(duration)) { frost.fade = value }
         }
         previous = null
         frost.previous = null
@@ -433,6 +441,7 @@ private const val STAGE_MAX_GAIN = 1.8f
 private const val PHOTO_OVERLAY_WIDTH = 240
 private const val PHOTO_OVERLAY_HEIGHT = 135
 /** Finish near the end of the focus spring so the full scene can settle together. */
+private const val CACHED_FADE_MS = 140
 private const val BACKDROP_FADE_MS = 200
 
 private class StageImages(val image: ImageBitmap, val background: ImageBitmap?)

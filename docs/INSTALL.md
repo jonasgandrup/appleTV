@@ -159,7 +159,10 @@ builds the R8 release APK and opens it on a fresh Android TV 14 emulator at 1080
 Both releases and the 26 test packages build in parallel. Only preparation is
 parallel. Navigation always runs sequentially on one emulator.
 Draft updates compare against the previous push so an experiment measures just
-that change. New, reopened and ready-for-review pull requests compare against
+that change. To compare several iterations with the same baseline, end a draft
+push's head commit message with a `Benchmark-Base` trailer containing the full
+40-character SHA of the previous revision or one of its ancestors.
+New, reopened and ready-for-review pull requests compare against
 the target branch. Both build summaries record the exact revisions.
 On pull requests both builds run on the same emulator with a clean install
 for each. Odd workflow run numbers start with the base and even numbers start

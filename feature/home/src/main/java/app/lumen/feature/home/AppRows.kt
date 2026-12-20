@@ -20,10 +20,12 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -65,7 +67,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -114,6 +115,7 @@ internal fun AppRow(
     apps: List<AppInfo>,
     actions: TileActions,
     performanceMode: Boolean,
+    availableWidth: Int,
     modifier: Modifier = Modifier,
     lifted: AppInfo? = null,
     firstTileFocus: FocusRequester? = null,
@@ -121,8 +123,12 @@ internal fun AppRow(
     // The glass is as wide as the tiles on it: a full row fills the screen's width, as on tvOS, and a short
     // one isn't left with a stretch of empty glass beside it. It follows as apps are moved in and out.
     val tiles = apps.size.coerceIn(1, LumenDimens.TilesPerRow)
-    val fits = LocalConfiguration.current.screenWidthDp.dp >=
-        LumenDimens.TileWidth * tiles + LumenDimens.TileSpacing * (tiles - 1) + LumenDimens.SafeHorizontal * 2
+    val fits = with(LocalDensity.current) {
+        dockFits(
+            apps.size, availableWidth, LumenDimens.TileWidth.roundToPx(),
+            LumenDimens.TileSpacing.roundToPx(), LumenDimens.SafeHorizontal.roundToPx(),
+        )
+    }
     val glassWidth by animateDpAsState(
         LumenDimens.TileWidth * tiles + LumenDimens.TileSpacing * (tiles - 1) + ShelfGlassOutset * 2,
         spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow),
@@ -145,31 +151,48 @@ internal fun AppRow(
                         .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
                 } else Modifier.liquidGlass(LumenDimens.GlassCorner, tint = LumenColors.GlassTintClear, clear = true)),
         )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().focusRestorer(),
-            contentPadding = PaddingValues(horizontal = LumenDimens.SafeHorizontal, vertical = LumenDimens.DockInset),
-            horizontalArrangement = Arrangement.spacedBy(LumenDimens.TileSpacing),
-        ) {
-            itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
-                val first = if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier
-                LauncherTile(
-                    app = app,
-                    actions = actions,
-                    lifted = app.packageName == lifted?.packageName,
-                    showLabel = false,
-                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = TileSlide),
-                    tileModifier = first.focusProperties {
-                        // Only link visible neighbors. Narrow displays need lazy focus search.
-                        if (fits) {
-                            apps.getOrNull(index - 1)?.let { start = actions.focusFor(it.packageName) }
-                            apps.getOrNull(index + 1)?.let { end = actions.focusFor(it.packageName) }
-                        }
-                    },
-                )
+        val inset = PaddingValues(horizontal = LumenDimens.SafeHorizontal, vertical = LumenDimens.DockInset)
+        val spacing = Arrangement.spacedBy(LumenDimens.TileSpacing)
+        val row = Modifier.fillMaxWidth().focusRestorer()
+        if (fits) {
+            // A TV dock usually has all six tiles on screen. Avoid a lazy
+            // subcomposition, prefetch and horizontal scrolling in that case.
+            Row(row.focusGroup().padding(inset), horizontalArrangement = spacing) {
+                apps.forEachIndexed { index, app ->
+                    key(app.packageName) {
+                        val tile = if (index == 0 && firstTileFocus != null) {
+                            Modifier.focusRequester(firstTileFocus)
+                        } else Modifier
+                        LauncherTile(
+                            app, actions, lifted?.packageName == app.packageName, TilePlacement,
+                            tile.focusProperties {
+                                apps.getOrNull(index - 1)?.let { start = actions.focusFor(it.packageName) }
+                                apps.getOrNull(index + 1)?.let { end = actions.focusFor(it.packageName) }
+                            },
+                            showLabel = false,
+                        )
+                    }
+                }
+            }
+        } else {
+            // Keep lazy focus search when a neighbor may still be off screen.
+            LazyRow(row, contentPadding = inset, horizontalArrangement = spacing) {
+                itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
+                    LauncherTile(
+                        app, actions, lifted?.packageName == app.packageName,
+                        Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = TileSlide),
+                        if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier,
+                        showLabel = false,
+                    )
+                }
             }
         }
     }
 }
+
+/** Measure in pixels because Compose rounds each tile and gap separately. */
+internal fun dockFits(count: Int, width: Int, tile: Int, gap: Int, inset: Int): Boolean =
+    count > 0 && width >= count * tile + (count - 1) * gap + 2 * inset
 
 /** A tile in the home grid: an app, a folder, or the Settings tile that ends the grid, as on tvOS. */
 internal sealed interface GridTile {

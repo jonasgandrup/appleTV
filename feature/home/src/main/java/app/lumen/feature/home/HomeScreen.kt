@@ -91,7 +91,7 @@ fun HomeScreen(
     val hero = remember { mutableStateOf(focused.value) }
     LaunchedEffect(focused) {
         snapshotFlow { focused.value }.collectLatest { app ->
-            if (hero.value?.packageName != app?.packageName && app != null) delay(60)
+            if (hero.value?.packageName != app?.packageName && app != null) delay(32)
             hero.value = app
         }
     }
@@ -191,6 +191,7 @@ fun HomeScreen(
             // The stage above the dock, a fixed size: the rows slide up over it rather than it shrinking, so
             // nothing has to be laid out again on every frame of the move. Everything that moves with the rows
             // reads this one animation, so they all move as one.
+            val availableWidth = constraints.maxWidth
             val stageHeight = maxHeight - ShelfAreaHeight - LumenDimens.SafeVertical
             val motion = ui.motion
             AnimateBrowse(ui)
@@ -236,6 +237,7 @@ fun HomeScreen(
                             apps = dock,
                             actions = dockActions,
                             performanceMode = state.settings.performanceMode,
+                            availableWidth = availableWidth,
                             lifted = (editor.lifted as? HomeItem.App)?.app,
                             firstTileFocus = ui.firstFocus,
                             modifier = Modifier

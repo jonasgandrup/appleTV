@@ -131,7 +131,7 @@ private val BadgeRim = Color(0x24FFFFFF)
 
 /** Quick going down, so even a short click shows; focus's own spring brings it back up. */
 private val PressSpec = tween<Float>(70, easing = FastOutSlowInEasing)
-private val TileFocusSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 710f, visibilityThreshold = 0.025f)
+private val TileFocusSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 980f, visibilityThreshold = 0.025f)
 private val FocusSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 480f)
 
 /**

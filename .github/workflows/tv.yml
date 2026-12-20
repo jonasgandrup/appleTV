@@ -24,13 +24,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Draft iterations compare against the previous push. Opening or
-          # marking ready for review always measures against the target branch.
-          ref: >-
-            ${{ matrix.version == 'base' &&
-                (github.event.pull_request.draft && github.event.before || github.event.pull_request.base.sha)
-                || github.sha }}
+          ref: ${{ matrix.version == 'base' && github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: ${{ matrix.version == 'base' && '0' || '1' }}
           persist-credentials: false
+      - name: Select comparison for a draft iteration
+        if: matrix.version == 'base' && github.event.pull_request.draft && github.event.action == 'synchronize'
+        env:
+          HEAD_REVISION: ${{ github.event.pull_request.head.sha }}
+          PREVIOUS: ${{ github.event.before }}
+        run: |
+          baseline="$(git show -s --format='%(trailers:key=Benchmark-Base,valueonly)' "$HEAD_REVISION")"
+          if [[ -n "$baseline" ]]; then
+            [[ "$baseline" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$baseline" "$PREVIOUS"
+          else
+            baseline="$PREVIOUS"
+          fi
+          git checkout --detach "$baseline"
       - name: Record benchmark revision
         run: echo "Built commit $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@v4

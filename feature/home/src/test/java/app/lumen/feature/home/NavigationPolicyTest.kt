@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationPolicyTest {
+    @Test fun fixedDockRequiresRoomForEveryTileGapAndBothInsets() {
+        assertTrue(dockFits(6, 1920, 260, 40, 80))
+        assertFalse(dockFits(6, 1919, 260, 40, 80))
+        assertTrue(dockFits(1, 420, 260, 40, 80))
+        assertFalse(dockFits(7, 1920, 260, 40, 80))
+        assertFalse(dockFits(0, 1920, 260, 40, 80))
+    }
+
     @Test fun tapsAndReversalsAreImmediate() {
         val repeat = DirectionRepeat()
         assertTrue(repeat.accept(20, 0, 0, vertical = true))
