@@ -37,12 +37,13 @@ import kotlin.math.sqrt
 
 // A quick start with a gentle landing. For short reversals keep part of the
 // easing time, without replaying a full screen transition over a few pixels.
-// Keep the longer easing for scrolling several rows. On a dock return
-// the destination is already measured and the focus tile is lifting.
-private const val FULL_MOVE_MS = 420
-private const val DOCK_RETURN_MS = 260
+// Crossing the dock boundary is a single move in either direction. Avoid
+// running its tail over a second Down that is already scrolling the grid.
+// Keep longer, distance-based easing for the multi-row Continue return.
+private const val DOCK_MOVE_MS = 260
+private const val GRID_SCROLL_MS = 420
 private val BrowseEasing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
-internal fun browseDuration(distance: Float, fullDuration: Int = FULL_MOVE_MS): Int =
+internal fun browseDuration(distance: Float, fullDuration: Int = GRID_SCROLL_MS): Int =
     (fullDuration * sqrt(abs(distance).coerceAtMost(1f))).roundToInt()
 
 /** One frame clock updates the rows, shelf and backdrop together. */
@@ -58,7 +59,7 @@ internal class BrowseMotion(below: Boolean) {
         val alpha = stage.floatValue
         val distance = abs(target - from)
         if (distance == 0f && alpha == 1f - target) return
-        val duration = browseDuration(distance, if (below) FULL_MOVE_MS else DOCK_RETURN_MS).coerceAtLeast(90)
+        val duration = browseDuration(distance, DOCK_MOVE_MS).coerceAtLeast(90)
         val fadePortion = if (below) 0.34f else 0.65f
         running = true
         try {
@@ -134,7 +135,7 @@ internal fun Modifier.stageVisibility(alpha: State<Float>, placed: State<Boolean
     }
 
 /** How the rows move between the top row and what's below it. Everything that moves then shares it, so it moves as one. */
-private val BrowseSpec = tween<Float>(DOCK_RETURN_MS, easing = BrowseEasing)
+private val BrowseSpec = tween<Float>(DOCK_MOVE_MS, easing = BrowseEasing)
 
 /** The remote still uses Compose's TV focus scroll. Only the layer reads the offset each frame. */
 @Stable

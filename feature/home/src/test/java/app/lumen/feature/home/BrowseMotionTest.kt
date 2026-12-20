@@ -42,6 +42,21 @@ class BrowseMotionTest {
         }
     }
 
+    @Test fun movingDownAndBackTakesTheSameTimeAndLeavesNoFadeRunning() {
+        val clock = Clock()
+        runBlocking(clock) {
+            val motion = BrowseMotion(false)
+            motion.move(true)
+            val down = clock.ms
+            assertEquals(1f, motion.position.floatValue, 0f)
+            assertEquals(0f, motion.stage.floatValue, 0f)
+            assertFalse(motion.running)
+            motion.move(false)
+            assertEquals(down, clock.ms - down)
+            assertEquals(1f, motion.stage.floatValue, 0f)
+        }
+    }
+
     @Test fun fullReturnFinishesWithTheScrollAndRestoresTheStage() {
         val clock = Clock()
         runBlocking(clock) {
