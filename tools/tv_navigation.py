@@ -506,6 +506,18 @@ def test_wake():
         print(f"Wake {run + 1} passed, redirected={APP not in focus}, remote moved one tile")
 
 
+def capture_motion():
+    """Inspect temporary render paths separately from all performance samples."""
+    out = Path("tv-results/recovery")
+    # Warm up both directions after resume so adaptive quality can engage.
+    shell("input keyevent 20; sleep 0.6; input keyevent 4; sleep 0.7")
+    for direction, key in (("down", 20), ("up", 4)):
+        png = adb("exec-out", f"input keyevent {key}; sleep 0.10; screencap -p")
+        (out / f"moving-{direction}.png").write_bytes(png)
+        time.sleep(0.7)
+    check_focus()
+
+
 def build_order(comparison, run):
     # Alternate which APK gets a warmed system image across Actions runs.
     # Preserve the order when rerunning the same job.
@@ -550,6 +562,7 @@ def main():
         raise failures[0]
     adb("uninstall", APP)
     test_wake()
+    capture_motion()
 
 
 if __name__ == "__main__":

@@ -46,7 +46,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.ShelfArt
 import app.lumen.core.apps.UpNextItem
-import app.lumen.core.designsystem.LiveFrost
 import app.lumen.core.designsystem.LumenColors
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.WallpaperBackground
@@ -209,8 +208,9 @@ internal fun Backdrop(
     /** A thumbnail whose color lights the stage. */
     glow: Bitmap?,
     below: State<Float>,
-    frost: LiveFrost,
+    ui: HomeScreenState,
 ) {
+    val frost = ui.liveFrost
     val preset = (wallpaper as? Wallpaper.Gradient)?.preset
     val art = app?.art
     val accent = app?.accentColor
@@ -282,6 +282,7 @@ internal fun Backdrop(
     // to cover the screen. A full-size photo wallpaper stays outside this layer.
     val stage = rememberGraphicsLayer()
     val blend = remember { StageBlend() }
+    val mesh = remember { lazy(LazyThreadSafetyMode.NONE) { StageMesh() } }
     // Keep the visible images for instant wake. Release off-screen stages
     // and scratch buffers when another activity owns the screen.
     LifecycleStartEffect(recent) {
@@ -302,7 +303,11 @@ internal fun Backdrop(
                 // A backdrop fade finishing behind the grid cannot change
                 // the fully frosted image. Avoid subscribing to its clock.
                 if (blur == 1f && frosted != null) {
-                    drawImage(frosted, dstSize = stretched)
+                    if (ui.scroll.state.isScrollInProgress && ui.motionPressure.compact && !frosted.hasAlpha) {
+                        mesh.value.draw(this, frosted)
+                    } else {
+                        drawImage(frosted, dstSize = stretched)
+                    }
                     return@drawBehind
                 }
                 val image = current
@@ -318,7 +323,11 @@ internal fun Backdrop(
                     (mix == 1f || outgoing?.hasAlpha == false)
                 ) {
                     val frame = blend.frame(outgoing, image, mix, frosted, blur)
-                    drawImage(frame, dstSize = stretched)
+                    if (ui.motionPressure.compact) {
+                        mesh.value.draw(this, frame)
+                    } else {
+                        drawImage(frame, dstSize = stretched)
+                    }
                 } else {
                     val small = IntSize(image.width, image.height)
                     stage.compositingStrategy = LayerCompositingStrategy.Offscreen

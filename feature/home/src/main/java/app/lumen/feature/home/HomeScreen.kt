@@ -31,7 +31,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.ShelfArt
 import app.lumen.core.apps.UpNextItem
-import app.lumen.core.designsystem.LiveFrost
 import app.lumen.core.designsystem.LocalGlassBackdrop
 import app.lumen.core.designsystem.LocalLiveFrost
 import app.lumen.core.designsystem.LocalUiSounds
@@ -211,7 +210,7 @@ fun HomeScreen(
                 ambient = state.settings.ambientBackdrop && !state.settings.performanceMode,
                 glow = stageGlow,
                 below = below,
-                frost = ui.liveFrost,
+                ui = ui,
             )
 
             Box(Modifier.fillMaxSize()) {
@@ -334,14 +333,14 @@ private fun StageBackdrop(
     ambient: Boolean,
     glow: State<Bitmap?>,
     below: State<Float>,
-    frost: LiveFrost,
+    ui: HomeScreenState,
 ) {
     Backdrop(
         wallpaper = wallpaper,
         app = if (ambient) hero.value else null,
         glow = if (ambient) glow.value else null,
         below = below,
-        frost = frost,
+        ui = ui,
     )
 }
 

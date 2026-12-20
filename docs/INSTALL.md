@@ -316,8 +316,9 @@ On Android 13 and later, repeated late frames during movement lower this
 limit to 320 pixels. For opaque stage images, this mode blends the blurred
 sample in a small software bitmap to avoid an extra GPU render pass. It
 measures existing dock draws without scheduling additional frames.
-Twelve consecutive on-time frames restore the higher
-budget. The rim and tiles stay at full resolution. The controller runs
+During fades and scrolling in this mode, the renderer interpolates colors
+from a grid over the opaque blurred backdrop. At rest it draws the original
+bitmap. Twelve consecutive on-time frames restore the higher budget. The rim and tiles stay at full resolution. The controller runs
 independently of the optional performance recorder. Leaving Home clears
 inactive stage images and scratch buffers without recycling visible art.
 
@@ -327,7 +328,8 @@ gets through. The emulator test sends a 750 ms hold with eight repeats and
 checks the focused tile before and after reversing. After the measured runs,
 it exercises the candidate through three standby cycles and checks process
 survival and focus after wake. If the stock launcher takes over, the test
-records that result and reopens Atrium before checking input.
+records that result and reopens Atrium before checking input. Finally it
+saves two motion screenshots in the recovery directory for visual review.
 
 The paired CI run adds a regression table to the job summary. It compares
 the candidate with every reference using medians across the same runs.
