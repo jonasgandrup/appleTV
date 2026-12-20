@@ -291,6 +291,19 @@ and both app returns. A difference calls for inspecting the artifact, since the
 emulator can also capture an animation before it settles. Home's live clock and
 provider content are excluded.
 
+## Startup and frame pacing
+
+During a cold app scan, Atrium shows its mark on the first frame while it
+prepares the saved arrangement. This frame is the first display. The separate
+fully drawn measurement waits for the Home screen to request focus. Returning
+to an existing Home skips the launch mark.
+
+The launcher's nonessential work waits for smooth frames at the current TV
+refresh rate. During navigation, provider refreshes and speculative downloads
+give the remote a brief head start. Continuous input can defer a refresh for
+up to 700 ms. While moving, the dock samples its blurred background at up to
+480 pixels across, including at native 4K. The resting dock stays sharp.
+
 ## Performance on your TV
 
 Use Atrium normally, then open **Atrium Settings → System → Performance**.
@@ -311,10 +324,25 @@ to share the results. **Record Home performance** turns collection on or off.
   second of the latest directional press. Draw and GPU timings are separate
   Android measurements. GPU timing requires Android 12 or later. A dash means
   there were no valid samples.
-- **Remote to frame** estimates the interval from a D-pad event to completion
+- **Display** shows the refresh rate when recording began and the matching
+  frame period. **App heap** shows managed memory in use and its limit when
+  the report was taken. This excludes GPU and native allocations. Neither
+  value is saved to disk.
+- **Remote · median / P95** estimates the interval from a D-pad event to completion
   of the first frame with an intended vsync at or after dispatch. It excludes
   repeats and waits over a second for a frame to start. A later key can replace
   a pending sample. The frame may still be part of an earlier animation.
 - These timings measure work in Atrium's window. They cannot establish presented
   FPS, panel latency or how long another app takes to start streaming. Use the
   SurfaceFlinger check above for display timing.
+
+
+### Comparing modes on a physical TV
+
+For each mode, clear measurements and start from the first dock tile. Move
+right three times and left three times. Go down through the grid, then return
+with Up. Repeat five times with normal taps and then try holding a direction.
+Open Performance and compare the remote median, P95, over-deadline fraction,
+and GPU time with the same route in the other mode. Keep the same display
+mode and apps for both passes. If GPU time often exceeds the refresh period,
+Performance Mode is worth trying. The launcher leaves this choice to you.

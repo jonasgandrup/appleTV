@@ -6,6 +6,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -45,7 +46,7 @@ internal fun ContinueWatchingRefresh(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(tvAppPackages, removedPrograms, ui) {
         readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsWatchNext }, CONTINUE_RECHECK_MS) {
-            if (viewModel.continueWatching.value.isNotEmpty()) ui.awaitIdleForRefresh()
+            ui.awaitIdleForRefresh()
             viewModel.refreshContinueWatching(tvAppPackages)
         }
     }
@@ -249,7 +250,8 @@ internal fun HomeFocusEffects(
 @Composable
 internal fun ShelfPrefetch(viewModel: HomeViewModel, ui: HomeScreenState, apps: List<AppInfo>, enabled: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(apps, enabled, lifecycle, ui) {
+    val view = LocalView.current
+    LaunchedEffect(apps, enabled, lifecycle, ui, view) {
         if (!enabled || apps.size < 2) return@LaunchedEffect
         lifecycle.currentStateFlow
             .map { it.isAtLeast(Lifecycle.State.RESUMED) }
@@ -273,8 +275,8 @@ internal fun ShelfPrefetch(viewModel: HomeViewModel, ui: HomeScreenState, apps: 
                     for (next in shelfOrder(apps.size, index, direction).take(viewModel.previewNeighbors)) {
                         val app = apps[next]
                         if (viewModel.cachedShelfArt(app) != null) continue
+                        awaitHomeFrames(view.display?.refreshRate ?: 60f)
                         ui.awaitIdleForRefresh()
-                        awaitHomeFrames()
                         viewModel.prefetchShelf(app)
                     }
                 }

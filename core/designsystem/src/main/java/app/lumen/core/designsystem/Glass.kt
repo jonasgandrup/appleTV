@@ -347,10 +347,7 @@ private class GlassShape(scope: DrawScope, corner: Dp, tint: Color, clear: Boole
     val radius = min(with(scope) { corner.toPx() }, size.minDimension / 2)
     val corners = CornerRadius(radius)
     val rim = glassRimBrush(size)
-    val lensSize = IntSize(
-        (size.width / LENS_SAMPLE_STEP).roundToInt().coerceAtLeast(1),
-        (size.height / LENS_SAMPLE_STEP).roundToInt().coerceAtLeast(1),
-    )
+    val lensSize = movingLensSize(size.width, size.height)
     val highlight = Brush.radialGradient(
         listOf(Color.White.copy(alpha = HIGHLIGHT_ALPHA), Color.Transparent),
         center = Offset(size.width * 0.15f, 0f),
@@ -380,8 +377,13 @@ private inline fun DrawScope.withSize(size: Size, crossinline block: DrawScope.(
     }
 }
 
-// A full 1080p dock still samples the 160px-wide stage more than three times per texel.
-private const val LENS_SAMPLE_STEP = 3f
+// The blurred stage is 160 pixels wide. Sampling it more than three times
+// per texel in motion adds fragment work, particularly on native 4K TVs.
+// Preserve the aspect ratio and leave the rim and resting lens full size.
+internal fun movingLensSize(width: Float, height: Float): IntSize {
+    val step = maxOf(3f, width / 480f)
+    return IntSize((width / step).roundToInt().coerceAtLeast(1), (height / step).roundToInt().coerceAtLeast(1))
+}
 private val LENS_BEND = 18.dp
 private const val LENS_MAX_SHARE = 0.3f
 private const val GLASS_DIM = 0.2f

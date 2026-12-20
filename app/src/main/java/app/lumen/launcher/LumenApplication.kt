@@ -50,7 +50,8 @@ class AppContainer(context: Context) {
 
     val apps = AppRepository(context, scope)
     val settings = SettingsRepository(context)
-    val profiler = HomeProfiler(context)
+    // Load the saved frame history off the launch path, when Home starts observing it.
+    val profiler by lazy { HomeProfiler(context) }
     val launcher = AppLauncher(context)
     val topShelf = TopShelfRepository(context)
     val wallpapers = WallpaperLibrary(context)

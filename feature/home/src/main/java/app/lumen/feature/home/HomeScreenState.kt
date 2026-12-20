@@ -1,5 +1,6 @@
 package app.lumen.feature.home
 
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -72,7 +73,12 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     // vertical displacement. Keep the cached glass in that case.
     val liveFrost = LiveFrost { motion.running || (scroll.state.isScrollInProgress && scroll.value > 0f) }
 
-    suspend fun awaitIdleForRefresh() = awaitNavigationIdle { navigating }
+    // Horizontal moves may not scroll at all. Give the lift and backdrop
+    // priority over provider and prefetch work, without a timer per press.
+    private var quietAt = 0L
+    suspend fun awaitIdleForRefresh() = awaitNavigationIdle(
+        quietInMs = { quietAt - SystemClock.uptimeMillis() },
+    ) { navigating }
 
     /** One requester per home screen item, so focus can follow one that moved in Edit Home Screen. */
     fun focusFor(key: String): FocusRequester = tileFocus.getOrPut(key) { FocusRequester() }
@@ -163,6 +169,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
             }
             return when (event.key) {
                 Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown -> {
+                    quietAt = SystemClock.uptimeMillis() + 180L
                     val key = event.nativeKeyEvent
                     val vertical = event.key == Key.DirectionUp || event.key == Key.DirectionDown
                     !repeats.accept(key.keyCode, key.repeatCount, key.eventTime, vertical)

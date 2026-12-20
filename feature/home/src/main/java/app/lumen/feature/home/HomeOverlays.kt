@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,9 +50,12 @@ internal class DeviceSnapshot(
 // Resubscribing to Android's media, network and audio services makes synchronous
 // binder calls. Let the cached home draw and accept input first on every resume.
 @Composable
-private fun <T> Flow<T>.afterHomeFrame(frames: Int) = remember(this, frames) {
-    onStart { awaitHomeFrames(frames) }
-}.collectAsStateWithLifecycle(null)
+private fun <T> Flow<T>.afterHomeFrame(frames: Int): State<T?> {
+    val view = LocalView.current
+    return remember(this, view, frames) {
+        onStart { awaitHomeFrames(view.display?.refreshRate ?: 60f, frames) }
+    }.collectAsStateWithLifecycle(null)
+}
 
 @Composable
 internal fun rememberDeviceSnapshot(context: Context): DeviceSnapshot {

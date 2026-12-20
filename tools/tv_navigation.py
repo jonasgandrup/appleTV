@@ -263,6 +263,10 @@ def test_profiler(out):
     for field in ("Home frames", "Remote samples"):
         if field not in labels or not int(labels[labels.index(field) + 1]):
             raise RuntimeError(f"No profiler data for {field}")
+    for field, unit in (("Display · refresh / period", "Hz"), ("App heap · used / limit", "MiB"),
+                        ("Remote · median / P95", "ms")):
+        if field not in labels or unit not in labels[labels.index(field) + 1]:
+            raise RuntimeError(f"No hardware measurements for {field}")
     # Performance Mode is the first row. Match the recorder's own value,
     # since checking for any "Off" also matches an unrelated switch.
     if recording_state(page) != "On":

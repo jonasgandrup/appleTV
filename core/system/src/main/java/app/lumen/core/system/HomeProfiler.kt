@@ -25,6 +25,7 @@ class HomeProfiler(context: Context) {
     private lateinit var file: AtomicFile
     private var history = FrameHistory()
     private var enabled = true
+    private var refreshHz: Float? = null
     @Volatile private var active: Window.OnFrameMetricsAvailableListener? = null
 
     init {
@@ -59,7 +60,10 @@ class HomeProfiler(context: Context) {
                 )
             }
         }
-        worker.post { history.resetInput() }
+        worker.post {
+            refreshHz = hz
+            history.resetInput()
+        }
         active = listener
         window.addOnFrameMetricsAvailableListener(listener, worker)
         // Android can briefly have two launcher windows. Detach exactly the
@@ -107,7 +111,14 @@ class HomeProfiler(context: Context) {
     }
 
     private fun checkpoint() {
-        state.value = history.report(enabled)
+        // Snapshot when leaving Home. No per-frame memory queries or disk
+        // persistence of device characteristics.
+        val runtime = Runtime.getRuntime()
+        state.value = history.report(enabled).copy(
+            refreshHz = refreshHz,
+            heapUsedMiB = (runtime.totalMemory() - runtime.freeMemory()) / 1_048_576,
+            heapLimitMiB = runtime.maxMemory() / 1_048_576,
+        )
         try {
             val stream = file.startWrite()
             try {

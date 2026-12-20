@@ -18,6 +18,10 @@ data class PerformanceReport(
     val responses: Int = 0,
     val gpu: Int? = null,
     val draw: Int? = null,
+    val medianResponse: Int? = null,
+    val refreshHz: Float? = null,
+    val heapUsedMiB: Long? = null,
+    val heapLimitMiB: Long? = null,
 )
 
 /**
@@ -78,20 +82,28 @@ internal class FrameHistory(private val capacity: Int = 1800) {
     /** Sort on the worker only when a report is requested, never per frame. */
     fun report(enabled: Boolean): PerformanceReport {
         val scratch = IntArray(size)
-        fun p95(values: IntArray, axis: Int = 0): Int? {
+        fun sortSamples(values: IntArray, axis: Int = 0): Int {
             var n = 0
             for (i in 0 until size) {
                 if (values[i] >= 0 && (axis == 0 || direction[i] == axis)) scratch[n++] = values[i]
             }
-            if (n == 0) return null
             scratch.sort(0, n)
-            return scratch[(95 * n - 1) / 100]
+            return n
         }
+        fun p95(values: IntArray, axis: Int = 0): Int? {
+            val n = sortSamples(values, axis)
+            return if (n == 0) null else scratch[(95 * n - 1) / 100]
+        }
+        // The same samples as response P95. Copy before the next percentile
+        // reuses scratch. No additional frame data is stored or written.
+        val count = sortSamples(response)
+        val responseP95 = if (count == 0) null else scratch[(95 * count - 1) / 100]
+        val median = if (count == 0) null else (scratch[(count - 1) / 2] + scratch[count / 2] + 1) / 2
         return PerformanceReport(
             enabled, size, missed.sum(), lost.sumOf { it.toLong() },
             p95(total), total.maxOrNull()?.takeIf { size > 0 },
-            p95(total, 1), p95(total, 2), p95(response),
-            (0 until size).count { response[it] >= 0 }, p95(gpu), p95(draw),
+            p95(total, 1), p95(total, 2), responseP95,
+            count, p95(gpu), p95(draw), median,
         )
     }
 

@@ -621,14 +621,20 @@ private fun PerformancePage(rows: SettingsRows, profiler: HomeProfiler, settings
         }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Metric("Home frames", report.frames.toString())
+                Metric("Display · refresh / period", report.refreshHz?.let {
+                    String.format(java.util.Locale.ROOT, "%.1f Hz / %.1f ms", it, 1_000f / it)
+                } ?: "—")
+                Metric("App heap · used / limit", if (report.heapUsedMiB != null && report.heapLimitMiB != null) {
+                    "${report.heapUsedMiB} / ${report.heapLimitMiB} MiB"
+                } else "—")
                 Metric("Over deadline", report.missed.toString())
                 Metric("Frame time · P95 / worst", "${time(report.p95)} / ${time(report.worst)}")
                 Metric("Vertical moves · P95", time(report.vertical))
                 Metric("Horizontal moves · P95", time(report.horizontal))
                 Metric("Draw / GPU · P95", "${time(report.draw)} / ${time(report.gpu)}")
-                Metric("Remote to frame · P95", time(report.response))
+                Metric("Remote · median / P95", "${time(report.medianResponse)} / ${time(report.response)}")
                 Metric("Remote samples", report.responses.toString())
                 Metric("Missing frame reports", report.lostReports.toString())
             }

@@ -30,7 +30,10 @@ class MainActivity : ComponentActivity() {
         // full screen, its opaque loading, wallpaper and stage layers cover
         // the window. Avoid another full-screen fill behind every frame.
         window.setBackgroundDrawable(null)
-        setContent { LumenApp(container, homePresses, panelRequests, window) }
+        // Decide before Compose starts. A scan that finishes during composition
+        // must not turn a quick first draw into an entire Home layout.
+        val scanning = savedInstanceState == null && container.home.value.loading
+        setContent { LumenApp(container, homePresses, panelRequests, window, scanning) }
         // For the apps' own artwork on the stage. Android stops asking after the user declines twice.
         if (!container.topShelf.hasPermission) requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)
     }

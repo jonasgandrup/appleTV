@@ -3,16 +3,44 @@ package app.lumen.feature.home
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FrameSchedulingTest {
+    @Test fun smoothFramesFollowTheActualDisplayPeriod() {
+        for (rate in listOf(24f, 30f, 50f, 59.94f, 60f, 120f)) {
+            val budget = smoothFrameBudgetNs(rate)
+            val oneRefresh = (1_000_000_000.0 / rate).toLong()
+            assertTrue(budget >= oneRefresh)
+            assertTrue(budget < 2 * oneRefresh)
+        }
+        assertEquals(smoothFrameBudgetNs(60f), smoothFrameBudgetNs(Float.NaN))
+        assertEquals(smoothFrameBudgetNs(60f), smoothFrameBudgetNs(0f))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun anotherPressExtendsTheQuietPeriodButCannotStarveWork() = runTest {
+        var until = 100L
+        launch {
+            delay(50)
+            until = 200L
+        }
+        awaitNavigationIdle(quietInMs = { until - testScheduler.currentTime }) { false }
+        assertEquals(200L, testScheduler.currentTime)
+        awaitNavigationIdle(timeoutMs = 700, quietInMs = { 180L }) { false }
+        assertEquals(900L, testScheduler.currentTime)
+    }
+
     @Test fun idleRefreshDoesNotSubscribe() = runBlocking {
         var checks = 0
         awaitNavigationIdle { checks++; false }

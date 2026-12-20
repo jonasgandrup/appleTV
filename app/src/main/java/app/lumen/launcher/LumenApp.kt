@@ -12,6 +12,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,29 +25,53 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.lumen.core.designsystem.LocalUiSounds
+import app.lumen.feature.home.HomePanel
 import app.lumen.feature.home.HomeScreen
 import app.lumen.feature.home.HomeViewModel
 import app.lumen.feature.settings.SettingsScreen
 import app.lumen.feature.settings.SettingsViewModel
 import kotlinx.coroutines.flow.Flow
-import app.lumen.feature.home.HomePanel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 
 private enum class Destination { Home, Settings }
 
 @Composable
-fun LumenApp(container: AppContainer, homePresses: Flow<Boolean>, panelRequests: MutableSharedFlow<HomePanel>, window: Window) {
+fun LumenApp(
+    container: AppContainer,
+    homePresses: Flow<Boolean>,
+    panelRequests: MutableSharedFlow<HomePanel>,
+    window: Window,
+    initialScan: Boolean,
+) {
+    // Keep the launcher mark visible during cold discovery. No timer or partial
+    // app list. Home's ReportDrawnWhen still waits for the real focus request.
+    var scanning by remember { mutableStateOf(initialScan) }
+    if (scanning) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null)
+        }
+        LaunchedEffect(container) {
+            withFrameNanos { }
+            container.home.first { !it.loading }
+            scanning = false
+        }
+        return
+    }
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     val report by container.profiler.report.collectAsStateWithLifecycle()
     val record = destination == Destination.Home && report?.enabled == true

@@ -13,6 +13,25 @@ class FrameHistoryTest {
     private fun FrameHistory.sample(at: Long, length: Long, skipped: Int = 0) =
         frame(at * ms, length * ms, 16 * ms, 3 * ms, -1, skipped)
 
+    @Test fun remoteMedianUsesOnlyValidTapsAndSurvivesHistoryRestore() {
+        val history = FrameHistory(4)
+        assertNull(history.report(true).medianResponse)
+        for ((i, duration) in listOf(70, 10, 30, 11).withIndex()) {
+            val at = (i + 1L) * 100
+            history.key(true, at * ms, at * ms, false)
+            history.sample(at, duration.toLong())
+        }
+        assertEquals(21, history.report(true).medianResponse)
+        assertEquals(70, history.report(true).response)
+        history.sample(510, 100)
+        val bytes = ByteArrayOutputStream()
+        history.save(DataOutputStream(bytes))
+        val copy = FrameHistory(4)
+        copy.restore(DataInputStream(ByteArrayInputStream(bytes.toByteArray())))
+        assertEquals(11, copy.report(true).medianResponse)
+        assertEquals(30, copy.report(true).response)
+    }
+
     @Test fun rollingWindowEvictsAllFieldsTogether() {
         val history = FrameHistory(2)
         history.key(false, 1 * ms, 2 * ms, false)
