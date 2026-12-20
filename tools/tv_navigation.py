@@ -432,6 +432,11 @@ def build_order(comparison, run):
     if not comparison.exists():
         return [candidate]
     base = ("base", comparison)
+    previous = comparison.parent / "previous" / comparison.name
+    if previous.exists():
+        # Keep the new build next to both references on the same emulator.
+        builds = [base, candidate, ("previous", previous)]
+        return builds if run % 2 else builds[::-1]
     return [base, candidate] if run % 2 else [candidate, base]
 
 
@@ -450,14 +455,18 @@ def main():
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
             print(f"**Android TV installation order** {order}\n", file=summary)
-    try:
-        benchmark(*builds[0])
-    finally:
-        if len(builds) == 2:
-            # Keep both sets of measurements even if a functional check
-            # failed. The original exception still fails the workflow.
+    failures = []
+    for index, build in enumerate(builds):
+        if index:
             adb("uninstall", APP)
-            benchmark(*builds[1])
+        try:
+            benchmark(*build)
+        except Exception as error:
+            # Collect the other builds even if a functional check failed.
+            print(f"{build[0]} failed: {error}")
+            failures.append(error)
+    if failures:
+        raise failures[0]
 
 
 if __name__ == "__main__":

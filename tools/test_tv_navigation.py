@@ -16,6 +16,12 @@ class BenchmarkOrderTest(unittest.TestCase):
             comparison.touch()
             self.assertEqual([base, candidate], build_order(comparison, 1))
             self.assertEqual([candidate, base], build_order(comparison, 2))
+            prior = comparison.parent / "previous" / comparison.name
+            prior.parent.mkdir()
+            prior.touch()
+            previous = ("previous", prior)
+            self.assertEqual([base, candidate, previous], build_order(comparison, 1))
+            self.assertEqual([previous, candidate, base], build_order(comparison, 2))
 
 
 class FrameTimesTest(unittest.TestCase):

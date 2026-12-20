@@ -16,7 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -25,12 +27,15 @@ import kotlinx.coroutines.launch
 
 class LumenApplication : Application() {
 
-    lateinit var container: AppContainer
-        private set
+    private val services = MutableStateFlow<AppContainer?>(null)
+    val container = services.asStateFlow()
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        // PackageManager, DataStore and the TV provider can initialize while
+        // Android creates the first window. Publish only a complete container.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope.launch { services.value = AppContainer(this@LumenApplication, scope) }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -40,14 +45,12 @@ class LumenApplication : Application() {
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-        ) container.topShelf.releaseRows()
+        ) container.value?.topShelf?.releaseRows()
     }
 }
 
 /** Manual dependency wiring; process-wide singletons. */
-class AppContainer(context: Context) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
+class AppContainer(context: Context, private val scope: CoroutineScope) {
     val apps = AppRepository(context, scope)
     val settings = SettingsRepository(context)
     // Load the saved frame history off the launch path, when Home starts observing it.

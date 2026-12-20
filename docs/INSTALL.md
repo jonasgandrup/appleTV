@@ -162,10 +162,15 @@ Draft updates compare against the previous push so an experiment measures just
 that change. To compare several iterations with the same baseline, end a draft
 push's head commit message with a `Benchmark-Base` trailer containing the full
 40-character SHA of the previous revision or one of its ancestors.
+For a three-way comparison, add a second trailer named `Benchmark-Previous`
+with the full SHA of another previous revision. The candidate then runs
+between the two references, starting with the base on odd runs and the
+previous iteration on even runs. Use the per-build traces in `tv-results`
+to compare all three. The change column always uses the base.
 New, reopened and ready-for-review pull requests compare against
 the target branch. Both build summaries record the exact revisions.
 On pull requests both builds run on the same emulator with a clean install
-for each. Odd workflow run numbers start with the base and even numbers start
+for each. In a two-way comparison, odd workflow run numbers start with the base and even numbers start
 with the candidate. Check the order in the job summary. Comparing both orders
 can reveal bias from system caches or load changes. Each build gets a warm-up, three passes at normal animation speed and a left-edge focus test.
 It installs 26 temporary TV apps to populate the grid, moves across the dock,
@@ -305,6 +310,8 @@ refresh rate. During navigation, provider refreshes and speculative downloads
 give the remote a brief head start. Continuous input can defer a refresh for
 up to 700 ms. While moving, the dock samples its blurred background at up to
 480 pixels across, including at native 4K. The resting dock stays sharp.
+On Android 13 and later, a second resting position can reuse a cached
+dock texture if it fits within 384,000 pixels (about 1.5 MiB).
 
 ## Performance on your TV
 

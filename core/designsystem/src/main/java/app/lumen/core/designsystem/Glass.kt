@@ -133,7 +133,10 @@ private class LiquidGlassNode(
 
         fun matches(shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) =
             recordedShape === shape && this.image === image && hasShadow == shadow &&
-                recordedOrigin == origin && recordedWindow == window
+                (image == null || (recordedOrigin == origin && recordedWindow == window))
+
+        fun canReuseAtAnotherPosition(shape: GlassShape, image: ImageBitmap) =
+            recordedShape === shape && this.image === image && recordedWindow == window && recordedOrigin != origin
 
         fun record(scope: ContentDrawScope, shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) {
             if (matches(shape, image, shadow)) return
@@ -245,9 +248,22 @@ private class LiquidGlassNode(
             current.graphics.alpha = fade
             drawLayer(current.graphics)
         } else {
-            layer.record(this, shape, backdrop)
-            layer.graphics.alpha = 1f
-            drawLayer(layer.graphics)
+            // The same dock repeatedly lands at two positions, above the
+            // grid and below the stage. Preserve the previous endpoint when
+            // switching between them. Never allocate a second layer for a
+            // horizontal change or a large native 4K surface.
+            val resting = if (clear && tint == LumenColors.GlassTintClear && backdrop != null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frost != null &&
+                cacheDockEndpoint(size.width, size.height) && layer.canReuseAtAnotherPosition(shape, backdrop)
+            ) {
+                val alternate = fadingLayer ?: GlassLayer()
+                fadingLayer = layer
+                this@LiquidGlassNode.layer = alternate
+                alternate
+            } else layer
+            resting.record(this, shape, backdrop)
+            resting.graphics.alpha = 1f
+            drawLayer(resting.graphics)
         }
         drawContent()
     }
@@ -333,7 +349,11 @@ private class LiquidGlassNode(
         drawRoundRect(shape.fill, cornerRadius = corners)
         drawRoundRect(shape.highlight, cornerRadius = corners)
         // With no frost to bend, as over a moving video, its edge still catches the light.
-        if (backdrop == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // The clear dock briefly has no backdrop on cold start. Its
+        // highlight and rim suffice until the first frosted image arrives.
+        if (backdrop == null && !(clear && tint == LumenColors.GlassTintClear && liveFrost != null) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
             drawRoundRect(GlassLens.edgeLight(size, shape.radius, shape.bend), cornerRadius = corners)
         }
         drawGlassRim(corner, if (clear) CLEAR_RIM_STRENGTH else GLASS_RIM_STRENGTH, shape.rim)
@@ -376,6 +396,10 @@ private inline fun DrawScope.withSize(size: Size, crossinline block: DrawScope.(
         }
     }
 }
+
+// Limit the additional RGBA dock texture to roughly 1.5 MiB at 1080p.
+internal fun cacheDockEndpoint(width: Float, height: Float): Boolean =
+    width > 0f && height > 0f && width * height <= 384_000f
 
 // The blurred stage is 160 pixels wide. Sampling it more than three times
 // per texel in motion adds fragment work, particularly on native 4K TVs.

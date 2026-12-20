@@ -1,6 +1,7 @@
 package app.lumen.launcher
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.os.PowerManager
@@ -12,6 +13,7 @@ import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.system.HomeOverride
 import app.lumen.feature.home.HomePanel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
@@ -29,13 +31,14 @@ class MainActivity : ComponentActivity() {
         // timers, would stay alive at once. Only the newest is wanted.
         live?.get()?.takeIf { it !== this && !it.isFinishing }?.finishAndRemoveTask()
         live = WeakReference(this)
-        val container = (application as LumenApplication).container
+        val services = (application as LumenApplication).container
+        val container = services.value
         if (savedInstanceState == null) requestPanel(intent)
         // Keep the theme's black launch preview. Once Compose owns the
         // full screen, its opaque loading, wallpaper and stage layers cover
         // the window. Avoid another full-screen fill behind every frame.
         window.setBackgroundDrawable(null)
-        if (savedInstanceState == null && container.home.value.loading) {
+        if (container == null || (savedInstanceState == null && container.home.value.loading)) {
             // Let Android draw the existing mark while discovery runs. Defer
             // Compose initialization until both the first traversal and the
             // catalog are ready. Home still owns the fully-drawn signal.
@@ -47,15 +50,18 @@ class MainActivity : ComponentActivity() {
             setContentView(mark)
             mark.post {
                 lifecycleScope.launch {
-                    container.home.first { !it.loading }
-                    if (!isFinishing) showLauncher(container)
+                    val ready = services.filterNotNull().first()
+                    ready.home.first { !it.loading }
+                    if (!isFinishing) showLauncher(ready)
                 }
             }
         } else {
             showLauncher(container)
         }
         // For the apps' own artwork on the stage. Android stops asking after the user declines twice.
-        if (!container.topShelf.hasPermission) requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)
+        if (checkSelfPermission(TopShelfRepository.PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(TopShelfRepository.PERMISSION), 0)
+        }
     }
 
     private fun showLauncher(container: AppContainer) {
@@ -64,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as LumenApplication).container.onShown()
+        (application as LumenApplication).container.value?.onShown()
     }
 
     override fun onStop() {
@@ -73,7 +79,7 @@ class MainActivity : ComponentActivity() {
         if (live?.get() !== this) return
         // The screen going off stops this too, but then nothing else wants the memory.
         val asleep = !getSystemService(PowerManager::class.java).isInteractive
-        (application as LumenApplication).container.onHidden(asleep)
+        (application as LumenApplication).container.value?.onHidden(asleep)
     }
 
     override fun onDestroy() {

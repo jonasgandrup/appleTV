@@ -63,7 +63,7 @@ class BrowseMotionTest {
             val motion = BrowseMotion(true)
             motion.move(false)
             val elapsed = clock.ms
-            assertTrue(elapsed in 260L..292L)
+            assertTrue(elapsed in 205L..237L)
             assertFalse(motion.running)
             assertEquals(0f, motion.position.floatValue, 0f)
             assertEquals(1f, motion.stage.floatValue, 0f)
@@ -83,7 +83,7 @@ class BrowseMotionTest {
             motion.position.floatValue = 0.25f
             motion.stage.floatValue = 0f
             motion.move(false)
-            assertTrue(clock.ms in 130L..170L)
+            assertTrue(clock.ms in 103L..135L)
             assertFalse(motion.running)
             assertEquals(0f, motion.position.floatValue, 0f)
             assertEquals(1f, motion.stage.floatValue, 0f)

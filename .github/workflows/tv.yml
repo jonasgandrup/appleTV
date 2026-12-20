@@ -28,6 +28,7 @@ jobs:
           fetch-depth: ${{ matrix.version == 'base' && '0' || '1' }}
           persist-credentials: false
       - name: Select comparison for a draft iteration
+        id: compare
         if: matrix.version == 'base' && github.event.pull_request.draft && github.event.action == 'synchronize'
         env:
           HEAD_REVISION: ${{ github.event.pull_request.head.sha }}
@@ -39,6 +40,12 @@ jobs:
             git merge-base --is-ancestor "$baseline" "$PREVIOUS"
           else
             baseline="$PREVIOUS"
+          fi
+          previous="$(git show -s --format='%(trailers:key=Benchmark-Previous,valueonly)' "$HEAD_REVISION")"
+          if [[ -n "$previous" && "$previous" != "$baseline" ]]; then
+            [[ "$previous" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$previous" "$PREVIOUS"
+            echo "previous=$previous" >> "$GITHUB_OUTPUT"
           fi
           git checkout --detach "$baseline"
       - name: Record benchmark revision
@@ -56,10 +63,24 @@ jobs:
       - name: Build comparison APK
         if: matrix.version == 'base'
         run: ./gradlew --build-cache :app:assembleRelease
+      - name: Stage release
+        run: |
+          mkdir -p releases
+          cp app/build/outputs/apk/release/app-release.apk releases/
+      - name: Build optional previous iteration
+        if: steps.compare.outputs.previous != ''
+        env:
+          PREVIOUS: ${{ steps.compare.outputs.previous }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS"
+          echo "Previous commit $PREVIOUS" >> "$GITHUB_STEP_SUMMARY"
+          (cd "$RUNNER_TEMP/previous" && ./gradlew --build-cache :app:assembleRelease)
+          mkdir -p releases/previous
+          cp "$RUNNER_TEMP/previous/app/build/outputs/apk/release/app-release.apk" releases/previous/
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.version }}
-          path: app/build/outputs/apk/release/app-release.apk
+          path: releases/
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
@@ -91,7 +112,7 @@ jobs:
   navigation:
     needs: [build, fixtures]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:

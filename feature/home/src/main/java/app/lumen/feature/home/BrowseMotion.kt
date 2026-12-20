@@ -40,7 +40,9 @@ import kotlin.math.sqrt
 // Crossing the dock boundary is a single move in either direction. Avoid
 // running its tail over a second Down that is already scrolling the grid.
 // Keep longer, distance-based easing for the multi-row Continue return.
-private const val DOCK_MOVE_MS = 260
+// About twelve refreshes on a 60 Hz display, leaving a frame for
+// settling before the next tap. The focus spring runs independently.
+private const val DOCK_MOVE_MS = 205
 private const val GRID_SCROLL_MS = 420
 private val BrowseEasing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 internal fun browseDuration(distance: Float, fullDuration: Int = GRID_SCROLL_MS): Int =

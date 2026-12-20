@@ -36,11 +36,13 @@ internal class IconSampler {
         var total = 0.0
         for (c in pixels) {
             if (Color.alpha(c) < 200) continue
-            Color.colorToHSV(c, hsv)
-            val weight = hsv[1] * hsv[2] + 0.02
-            r += Color.red(c) * weight
-            g += Color.green(c) * weight
-            b += Color.blue(c) * weight
+            val red = Color.red(c)
+            val green = Color.green(c)
+            val blue = Color.blue(c)
+            val weight = accentWeight(red, green, blue)
+            r += red * weight
+            g += green * weight
+            b += blue * weight
             total += weight
         }
         if (total == 0.0) return DEFAULT_ACCENT
@@ -54,3 +56,8 @@ internal class IconSampler {
         val DEFAULT_ACCENT = Color.rgb(44, 44, 52)
     }
 }
+
+/** HSV saturation times value is the RGB range. Avoid a native HSV
+ * conversion for each of the 576 samples in every installed icon. */
+internal fun accentWeight(red: Int, green: Int, blue: Int): Double =
+    (maxOf(red, green, blue) - minOf(red, green, blue)) / 255.0 + 0.02

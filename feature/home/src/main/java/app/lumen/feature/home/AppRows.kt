@@ -211,6 +211,13 @@ internal sealed interface GridTile {
     }
 }
 
+private fun GridTile.requester(actions: TileActions, settings: FocusRequester?): FocusRequester? =
+    when (this) {
+        is GridTile.App -> actions.focusFor(item.key)
+        is GridTile.Folder -> actions.focusFor(item.key)
+        GridTile.Settings -> settings
+    }
+
 /**
  * The grid below the dock, in rows of [LumenDimens.TilesPerRow]. One layout rather than a row per
  * line, so a tile keeps its identity when it moves to another line and can slide there.
@@ -260,8 +267,19 @@ internal fun AppGrid(
                     val entry = if (index == 0 && firstTileFocus != null) {
                         Modifier.focusRequester(firstTileFocus)
                     } else Modifier
-                    val navigation = if (index < columns && above != null) {
-                        entry.focusProperties { up = above }
+                    // A vertical tap in the grid has a known destination.
+                    // Avoid a geometric search through every placed tile.
+                    // Let Compose handle short last rows, dock restoration
+                    // and the editor, where tiles can be between positions.
+                    val navigation = if (scroll != null) {
+                        entry.focusProperties {
+                            val upper = visibleTiles.getOrNull(index - columns)
+                            val lower = visibleTiles.getOrNull(index + columns)
+                            if (upper != null) {
+                                upper.requester(actions, settingsFocus)?.let { up = it }
+                            } else if (above != null) up = above
+                            lower?.requester(actions, settingsFocus)?.let { down = it }
+                        }
                     } else entry
                     val placement = if (scroll == null || rows <= 3) TilePlacement else {
                         TilePlacement.drawWithContent {
