@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import kotlin.math.roundToInt
 
 /**
  * While a slow TV is moving, let the rasterizer interpolate the colors of the
@@ -25,15 +26,28 @@ internal class StageMesh {
     // Canvas validates the color buffer against the number of coordinates.
     private val colors = IntArray(grid.positions.size)
 
-    fun draw(scope: DrawScope, image: ImageBitmap) {
+    // The rasterizer only sees vertex colors. Sample the opaque endpoints
+    // directly into that grid instead of blending a 160 x 90 intermediate
+    // and immediately shrinking it. Never write into a submitted texture.
+    fun draw(
+        scope: DrawScope, image: ImageBitmap, previous: ImageBitmap? = null,
+        mix: Float = 1f, frost: ImageBitmap? = null, blur: Float = 0f,
+    ) {
         val canvas = scope.drawContext.canvas.nativeCanvas
-        sampler.drawBitmap(image.asAndroidBitmap(), null, bounds, filter)
+        sample(previous ?: image, 1f)
+        if (previous != null) sample(image, mix)
+        if (frost != null && blur > 0f) sample(frost, blur)
         samples.getPixels(colors, 0, grid.columns, 0, 0, grid.columns, grid.rows)
         grid.resize(scope.size.width, scope.size.height)
         canvas.drawVertices(
             Canvas.VertexMode.TRIANGLES, grid.positions.size, grid.positions, 0,
             null, 0, colors, 0, grid.indices, 0, grid.indices.size, fill,
         )
+    }
+
+    private fun sample(image: ImageBitmap, alpha: Float) {
+        filter.alpha = (alpha * 255).roundToInt().coerceIn(0, 255)
+        sampler.drawBitmap(image.asAndroidBitmap(), null, bounds, filter)
     }
 }
 

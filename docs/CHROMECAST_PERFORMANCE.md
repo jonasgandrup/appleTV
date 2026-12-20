@@ -110,8 +110,9 @@ of 15 batch averages. Each batch contains 144 dock draws, 12 first draws or
 Median of three run medians in milliseconds on a Linux x86-64 cloud host.
 Negative changes mean less time. The larger prepared first draw varied from
 11% faster to 0.5% slower. Treat it as inconclusive. The moving and overlap
-tests exercise the software lens directly. The app normally uses that path
-during vertical movement only when under frame pressure.
+tests exercise the software lens directly. The initial candidate used it
+during vertical movement only under frame pressure. The follow-up uses
+it as soon as the buffers are ready for opaque stage art.
 
 | CPU operation | Base | Candidate | Change |
 |---|---:|---:|---:|

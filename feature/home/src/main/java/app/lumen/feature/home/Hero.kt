@@ -331,11 +331,10 @@ internal fun Backdrop(
                 } else if (!image.hasAlpha && image.width == STAGE_BLUR_WIDTH && image.height == STAGE_BLUR_HEIGHT &&
                     (mix == 1f || outgoing?.hasAlpha == false)
                 ) {
-                    val frame = blend.frame(outgoing, image, mix, frosted, blur)
                     if (ui.motionPressure.compact) {
-                        mesh.value.draw(this, frame)
+                        mesh.value.draw(this, image, outgoing, mix, frosted, blur)
                     } else {
-                        drawImage(frame, dstSize = stretched)
+                        drawImage(blend.frame(outgoing, image, mix, frosted, blur), dstSize = stretched)
                     }
                 } else {
                     val small = IntSize(image.width, image.height)
