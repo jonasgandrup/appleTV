@@ -47,6 +47,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -121,7 +124,9 @@ private class LiquidGlassNode(
     private var window = IntSize.Zero
     private var layer: GlassLayer? = null
     private var movingLens: GraphicsLayer? = null
+    private var regular: CompactDock? = null
     private var compact: CompactDock? = null
+    private var warming = false
     private var outsideWindow = false
     private var fadingLayer: GlassLayer? = null
 
@@ -174,7 +179,9 @@ private class LiquidGlassNode(
         fadingLayer?.graphics?.let(graphics::releaseGraphicsLayer)
         movingLens?.let(graphics::releaseGraphicsLayer)
         movingLens = null
+        regular = null
         compact = null
+        warming = false
         layer = null
         fadingLayer = null
     }
@@ -221,6 +228,9 @@ private class LiquidGlassNode(
         // than drawing the rest of the UI. Blend at the lens resolution while
         // the sample changes. Keep the rim sharp and restore the exact resting
         // image once, after the fade and vertical movement have both ended.
+        if (clear && tint == LumenColors.GlassTintClear && live != null && !live.hasAlpha &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) prepareDock(shape)
         if (clear && tint == LumenColors.GlassTintClear && backdrop != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frost != null &&
             (previous != null || frost.dockMoving())
@@ -232,13 +242,14 @@ private class LiquidGlassNode(
             // artwork once in the rotating bitmap instead of queueing a GPU
             // render pass before every frame. Keep the rim at full resolution.
             val stationaryFade = previous != null && !frost.dockMoving()
+            val buffer = if (reduced) compact else regular
+            val small = if (reduced) shape.compactSize else shape.lensSize
             if (stationaryFade && fade == 0f && layer.matches(shape, previous)) {
                 layer.graphics.alpha = 1f
                 drawLayer(layer.graphics)
-            } else if ((reduced || stationaryFade) && live != null && !live.hasAlpha && previous?.hasAlpha != true) {
-                val small = if (reduced) shape.compactSize else shape.lensSize
-                val buffer = compact?.takeIf { it.size == small }
-                    ?: CompactDock(small).also { compact = it }
+            } else if ((reduced || stationaryFade) && live != null && !live.hasAlpha &&
+                previous?.hasAlpha != true && buffer != null && buffer.size == small
+            ) {
                 val frame = buffer.frame(live, previous, fade, origin, window, size, shape.radius)
                 drawImage(frame, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
                 drawGlassRim(corner, CLEAR_RIM_STRENGTH, shape.rim)
@@ -276,6 +287,25 @@ private class LiquidGlassNode(
             drawLayer(layer.graphics)
         }
         drawContent()
+    }
+
+    // Build both lens sizes on a worker. Until they arrive, the existing
+    // animated shader can handle a key press without blocking on allocation.
+    // Keep the buffers across pressure changes, but never across detach.
+    private fun prepareDock(shape: GlassShape) {
+        val normal = shape.lensSize
+        val reduced = shape.compactSize
+        if (warming || (regular?.size == normal && compact?.size == reduced)) return
+        warming = true
+        coroutineScope.launch {
+            val buffers = withContext(Dispatchers.Default) {
+                val full = CompactDock(normal)
+                full to if (normal == reduced) full else CompactDock(reduced)
+            }
+            regular = buffers.first
+            compact = buffers.second
+            warming = false
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)

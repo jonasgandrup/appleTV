@@ -1,0 +1,28 @@
+// Opt in with -I tools/render_bench.gradle. Keep native graphics dependencies
+// and the historical code out of regular tests and the launcher.
+allprojects { project ->
+    if (project.path != ':core:designsystem') return
+    project.afterEvaluate {
+        def base = project.findProperty('renderBase') ?: 'a8813a25efc55850ac810d75d40edefeaddcb6b4'
+        def generated = project.layout.buildDirectory.dir('renderBaseline/src').get().asFile
+        generated.mkdirs()
+        ['CompactDock', 'PixelBlur'].each { name ->
+            def path = "core/designsystem/src/main/java/app/lumen/core/designsystem/${name}.kt"
+            def source = project.providers.exec {
+                workingDir project.rootDir
+                commandLine 'git', 'show', "${base}:${path}"
+            }.standardOutput.asText.get()
+            new File(generated, "Baseline${name}.kt").text = source
+                .replace('class CompactDock(', 'class BaselineDock(')
+                .replace('fun blurPixels(', 'fun baselineBlur(')
+        }
+        project.android.sourceSets.test.java.srcDirs(generated, project.rootProject.file('tools/render'))
+        project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')
+        project.android.testOptions.unitTests.includeAndroidResources = true
+        project.tasks.withType(Test).configureEach {
+            testLogging.showStandardStreams = true
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            outputs.upToDateWhen { false }
+        }
+    }
+}

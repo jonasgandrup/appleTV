@@ -5,12 +5,29 @@ internal fun blurPixels(pixels: IntArray, width: Int, height: Int, radius: Int) 
     val transparent = pixels.any { it ushr 24 != 255 }
     if (transparent) for (i in pixels.indices) pixels[i] = premultiply(pixels[i])
     val scratch = IntArray(pixels.size)
+    val table = when (radius) {
+        6 -> backgroundAverages
+        7 -> windowAverages
+        9 -> stageAverages
+        else -> averages(radius)
+    }
     repeat(3) {
-        blurLines(pixels, scratch, width, height, radius, step = 1, lineStep = width)
-        blurLines(scratch, pixels, height, width, radius, step = width, lineStep = 1)
+        blurLines(pixels, scratch, width, height, radius, table = table, step = 1, lineStep = width)
+        blurLines(scratch, pixels, height, width, radius, table = table, step = width, lineStep = 1)
     }
     if (transparent) for (i in pixels.indices) pixels[i] = unpremultiply(pixels[i])
 }
+
+// Six passes over four channels. Reuse exact integer quotients for the
+// three production radii (under 47 KiB total), including the all-white sum.
+private fun averages(radius: Int): IntArray {
+    val width = 2 * radius + 1
+    return IntArray(255 * width + 1) { it / width }
+}
+
+private val backgroundAverages = averages(6)
+private val windowAverages = averages(7)
+private val stageAverages = averages(9)
 
 private fun premultiply(c: Int): Int {
     val a = c ushr 24
@@ -31,9 +48,8 @@ private fun unpremultiply(c: Int): Int {
 
 /** Clamp the edges and round down after each pass, just like a full box convolution. */
 private fun blurLines(
-    src: IntArray, dst: IntArray, length: Int, lines: Int, radius: Int, step: Int, lineStep: Int,
+    src: IntArray, dst: IntArray, length: Int, lines: Int, radius: Int, table: IntArray, step: Int, lineStep: Int,
 ) {
-    val n = 2 * radius + 1
     for (line in 0 until lines) {
         val base = line * lineStep
         var a = 0
@@ -48,7 +64,7 @@ private fun blurLines(
             b += c and 255
         }
         for (i in 0 until length) {
-            dst[base + i * step] = ((a / n) shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+            dst[base + i * step] = (table[a] shl 24) or (table[r] shl 16) or (table[g] shl 8) or table[b]
             // Only the two ends of the window change when advancing one pixel.
             val left = src[base + (i - radius).coerceAtLeast(0) * step]
             val right = src[base + (i + radius + 1).coerceAtMost(length - 1) * step]

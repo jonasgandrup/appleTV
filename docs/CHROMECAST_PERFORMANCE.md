@@ -57,3 +57,74 @@ landed on the second tile. One more Left returned to the first tile.
 
 The dock fix was verified on the TV before commit. Its tested APK has SHA-256
 `3ade937a7901ddc97e893489a72343f667e7ad82bc5bbf59ac263b3139615930`.
+
+## Cloud rendering trials against `a8813a2`
+
+The display in the hardware runs above refreshes at 59.94 Hz. It has about
+16.68 ms per refresh. The following measurements isolate CPU work in Android
+software drawing and Kotlin. They exclude Compose scheduling, texture uploads,
+GPU work, display presentation and remote input. They cannot establish a change
+in FPS or input latency.
+
+### Reproduce the comparison
+
+Use a checkout with the baseline commit in its history and the normal Android
+build prerequisites. Run separately from the other builds.
+
+```sh
+./gradlew -I tools/render_bench.gradle :core:designsystem:testDebugUnitTest --tests '*RenderBench'
+```
+
+The opt-in Gradle script loads the two original source files from Git into the
+test build. Robolectric 4.14.1 runs Android 14 native graphics on the host.
+Each comparison uses the same seeded artwork and shuffles the order of the
+two implementations. It warms up for five batches, then takes the median
+of 15 batch averages. Each batch contains 144 dock draws, 12 first draws or
+36 blurs. Recording uses nanoseconds per operation.
+
+### What changed
+
+- Combining the tint and reflections once removed two gradient draws per
+  frame. Caching the rounded crop of the outgoing image also saved one
+  resampling pass on subsequent horizontal frames. A changed image,
+  position, scale or corner radius invalidates that crop.
+- Building the caches synchronously made the first draw slower. The dock
+  now prepares both sizes on a worker and uses the existing animated shader
+  until ready. The prepared test excludes worker setup. The cold test
+  deliberately includes construction to track that cost. It does not time
+  the shader. At 480 × 54 and 320 × 36, five ARGB buffers per size need
+  about 731 KiB total at peak, compared with about 304 KiB for the original
+  three buffers at the larger size. Each cache also references one source.
+- For artwork blur, trials compared division, constant-radius loops,
+  reciprocal multiplication and integer lookup tables. Tables preserved
+  the original floor division exactly and performed consistently across
+  sizes. Sharing the three production tables costs about 47 KiB.
+- The blur must match byte for byte. The dock test checks every pixel of
+  48 frames per case, including moving the dock during a fade and changing
+  the corner radius. Alpha matched exactly. The largest RGB difference
+  weighted by alpha was 3 out of 255. The resting glass, sharp rim, focus
+  animation and remote repeat timings are unchanged.
+
+### Results
+
+Median of three run medians in milliseconds on a Linux x86-64 cloud host.
+Negative changes mean less time. The larger prepared first draw varied from
+11% faster to 0.5% slower. Treat it as inconclusive. The moving and overlap
+tests exercise the software lens directly. The app normally uses that path
+during vertical movement only when under frame pressure.
+
+| CPU operation | Base | Candidate | Change |
+|---|---:|---:|---:|
+| Blur 160 × 90 | 0.625 | 0.451 | -27.9% |
+| Blur 96 × 54 | 0.230 | 0.173 | -24.9% |
+| Blur 192 × 108 | 0.906 | 0.684 | -24.5% |
+| Dock 480 × 54 fade | 0.314 | 0.101 | -67.9% |
+| Dock 480 × 54 move | 0.223 | 0.080 | -64.3% |
+| Dock 480 × 54 overlap | 0.285 | 0.153 | -46.4% |
+| Dock 480 × 54 prepared | 0.856 | 0.797 | -6.8% |
+| Dock 480 × 54 cold | 0.686 | 1.307 | +90.6% |
+| Dock 320 × 36 fade | 0.138 | 0.045 | -67.2% |
+| Dock 320 × 36 move | 0.105 | 0.038 | -63.6% |
+| Dock 320 × 36 overlap | 0.139 | 0.072 | -48.1% |
+| Dock 320 × 36 prepared | 0.342 | 0.274 | -19.8% |
+| Dock 320 × 36 cold | 0.337 | 0.675 | +100.0% |
