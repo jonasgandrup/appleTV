@@ -29,11 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Discovers launchable apps and keeps the list current as packages are installed,
  * updated or removed. Icons and banners are rasterized once and cached per package.
  */
-class AppRepository(
-    context: Context,
-    scope: CoroutineScope,
-    private val beforeArtwork: suspend () -> Unit = {},
-) {
+class AppRepository(context: Context, scope: CoroutineScope) {
 
     private val context = context.applicationContext
     private val pm = this.context.packageManager
@@ -96,7 +92,6 @@ class AppRepository(
             // The cold scan waits on package resources as well as rasterization.
             // Overlap two batches on IO without sharing mutable drawing state or
             // publishing a partial list. Incremental scans remain serial.
-            if (changed == null) beforeArtwork()
             val pending = entries.values.toList()
             // Scope the index to this query. It never keeps removed apps alive.
             val artwork = SharedArtwork<Bitmap>(Bitmap::sameAs)

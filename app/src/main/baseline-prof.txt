@@ -1,6 +1,6 @@
 # Launcher startup and return to the existing home activity.
 Lapp/lumen/launcher/MainActivity;
-HSPLapp/lumen/launcher/MainActivity**;->**(**)**
+HSPLapp/lumen/launcher/MainActivity;->**(**)**
 HSPLapp/lumen/launcher/LumenAppKt**;->**(**)**
 HSPLapp/lumen/feature/home/HomeScreenKt**;->**(**)**
 HSPLapp/lumen/feature/home/AppRowsKt**;->**(**)**
@@ -14,9 +14,6 @@ HPLapp/lumen/feature/home/TilePlacementNode**;->**(**)**
 HPLapp/lumen/feature/home/UpNextRowKt**;->**(**)**
 HPLapp/lumen/feature/home/HeroKt**;->**(**)**
 HPLapp/lumen/feature/home/StageBlend;->**(**)**
-HPLapp/lumen/feature/home/StageMesh;->**(**)**
-HPLapp/lumen/feature/home/StageGrid;->**(**)**
-HPLapp/lumen/core/designsystem/CompactDock;->**(**)**
 HPLapp/lumen/feature/home/BlendBuffer;->**(**)**
 HPLapp/lumen/core/designsystem/TvClickableNode**;->**(**)**
 HPLapp/lumen/core/designsystem/LiquidGlassNode**;->**(**)**
@@ -24,7 +21,7 @@ HPLapp/lumen/core/designsystem/GlassLens;->**(**)**
 HPLapp/lumen/core/designsystem/PixelBlurKt;->**(**)**
 
 # Precompile the app catalog and initial focus path before the first Home draw.
-HSPLapp/lumen/launcher/LumenApplication**;->**(**)**
+HSPLapp/lumen/launcher/LumenApplication;->**(**)**
 HSPLapp/lumen/launcher/AppContainer**;->**(**)**
 HSPLapp/lumen/core/apps/AppRepository**;->**(**)**
 HSPLapp/lumen/core/apps/IconSampler**;->**(**)**

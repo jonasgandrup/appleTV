@@ -3,7 +3,6 @@ package app.lumen.launcher
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
-import androidx.annotation.MainThread
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.AppRepository
 import app.lumen.core.apps.TopShelfRepository
@@ -12,7 +11,6 @@ import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
 import app.lumen.core.system.HomeProfiler
 import app.lumen.feature.home.homeCatalog
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,24 +30,12 @@ class LumenApplication : Application() {
     private val services = MutableStateFlow<AppContainer?>(null)
     val container = services.asStateFlow()
 
-    // Start package lookup and preferences with the first activity. Opening
-    // the other packages' drawable resources can contend with the window's
-    // first layout, so the two rendering workers wait until it has returned.
-    private val windowLaidOut = CompletableDeferred<Unit>()
-    private var discoveryStarted = false
-
-    @MainThread
-    fun startDiscovery() {
-        if (discoveryStarted) return
-        discoveryStarted = true
+    override fun onCreate() {
+        super.onCreate()
+        // PackageManager, DataStore and the TV provider can initialize while
+        // Android creates the first window. Publish only a complete container.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        scope.launch {
-            services.value = AppContainer(this@LumenApplication, scope) { windowLaidOut.await() }
-        }
-    }
-
-    fun onWindowLaidOut() {
-        windowLaidOut.complete(Unit)
+        scope.launch { services.value = AppContainer(this@LumenApplication, scope) }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -64,8 +50,8 @@ class LumenApplication : Application() {
 }
 
 /** Manual dependency wiring; process-wide singletons. */
-class AppContainer(context: Context, private val scope: CoroutineScope, beforeArtwork: suspend () -> Unit) {
-    val apps = AppRepository(context, scope, beforeArtwork)
+class AppContainer(context: Context, private val scope: CoroutineScope) {
+    val apps = AppRepository(context, scope)
     val settings = SettingsRepository(context)
     // Keep HandlerThread startup off the UI thread during the catalog scan.
     val profiler by lazy { HomeProfiler(context) }

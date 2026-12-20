@@ -299,9 +299,7 @@ provider content are excluded.
 ## Startup and frame pacing
 
 During a cold app scan, Atrium shows its mark on the first frame while it
-prepares the saved arrangement. It looks up packages and settings while the
-window opens, then starts loading icons after the first layout. The launch
-mark is the first display. The separate
+prepares the saved arrangement. This frame is the first display. The separate
 fully drawn measurement waits for the Home screen to request focus. Returning
 to an existing Home skips the launch mark. For each cold launch, the emulator
 also saves Android's frame timings in `startup-frames-<trial>.txt` alongside
