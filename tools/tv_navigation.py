@@ -255,7 +255,18 @@ def test_profiler(out):
     else:
         raise RuntimeError("Could not reach the Settings tile")
     keys("23")
-    keys("20 20 20 20 23")
+    # The fresh emulator has the default Home preference but no accessibility service.
+    keys("20 20 20")
+    if read_page("settings").find(".//node[@text='Service Off']") is None:
+        raise RuntimeError("Missing Home Button warning in Settings")
+    keys("23")
+    home = read_page("home-button")
+    focused = home.find(".//node[@focused='true']")
+    if (home.find(".//node[@text='Inactive']") is None or focused is None
+            or not any(n.get("text") == "Home Button Service" for n in focused.iter())):
+        raise RuntimeError("Expected inactive Home with focus on the Accessibility shortcut")
+    keys("4")
+    keys("20 23")
     keys("20 20 20 23")
     page = read_page("performance")
     (out / "performance.png").write_bytes(adb("exec-out", "screencap", "-p"))
@@ -307,8 +318,16 @@ def fully_drawn_ms(log, marker):
     return int(match[1] or 0) * 1000 + int(match[2]) if match else None
 
 
+def require_emulator():
+    # Developers also import the individual benchmarks. On Android 14 a
+    # force-stop removes Atrium Home Button from enabled accessibility services.
+    if shell("getprop ro.kernel.qemu") != "1":
+        raise RuntimeError("Run only on a disposable emulator. Force-stop can disable Atrium Home Button.")
+
+
 def measure_launches(out):
     """Repeat process-cold starts with permissions granted and disk caches warm."""
+    require_emulator()
     starts, ready = [], []
     for trial in range(1, 6):
         marker = f"launch-{out.name}-{trial}"
@@ -337,6 +356,7 @@ def measure_launches(out):
 
 
 def benchmark(label, apk):
+    require_emulator()
     out = Path("tv-results") / label
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.md").write_text(
@@ -466,6 +486,7 @@ def test_hold(out):
 
 def test_wake():
     """After every timed trial, check same-process resume and remote focus."""
+    require_emulator()
     out = Path("tv-results/recovery")
     out.mkdir(exist_ok=True)
     adb("install", str(APK))
@@ -534,8 +555,7 @@ def build_order(comparison, run):
 
 
 def main():
-    if shell("getprop ro.kernel.qemu") != "1":
-        raise RuntimeError("Run only on a disposable emulator")
+    require_emulator()
     scale = shell("settings get global animator_duration_scale")
     if scale != "null" and float(scale) != 1:
         raise RuntimeError(f"Expected normal animation speed, got {scale}")

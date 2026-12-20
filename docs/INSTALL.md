@@ -65,18 +65,35 @@ the debug key for easy sideloading; use your own signing config before sharing t
 ### Make the Home button open Atrium
 
 Google TV has no setting to change the default home app. Atrium includes an accessibility
-service that brings Atrium back whenever the Google TV home appears. To turn it on:
+service that brings Atrium back whenever the Google TV home appears.
 
-- **On the TV:** Atrium → Settings → *Home Button Service* → turn on **Atrium Home Button**.
-  (Or Settings → System → Accessibility → Atrium Home Button.)
-- **Or over ADB:**
-  ```sh
-  adb shell settings put secure enabled_accessibility_services app.lumen.launcher/app.lumen.core.system.HomeOverrideService
-  adb shell settings put secure accessibility_enabled 1
-  ```
-  This **replaces** the list of enabled accessibility services. If you use others (e.g. Button
-  Mapper), first run `adb shell settings get secure enabled_accessibility_services` and append
-  Atrium's entry with a `:` separator.
+1. In Android **Settings → System → Accessibility**, turn on **Atrium Home Button**.
+   You can also reach Accessibility from **Atrium Settings → Remote and Home Button →
+   Home Button Service**.
+2. In Atrium, check **Remote and Home Button → Open Atrium with Home** is on.
+   If the Settings list says **Service Off**, open **Remote and Home Button**.
+   Atrium shows **Inactive** and focuses **Home Button Service**. Press Select
+   to open Accessibility and enable **Atrium Home Button**.
+3. Open Android Settings and press Home. Atrium should appear and stay in front.
+
+If Home goes back to Google TV after testing, repeat step 1. On Android 14,
+[force-stopping an app removes its accessibility service from the enabled list](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-14.0.0_r1/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java#L740-L772).
+Reopening Atrium alone won't restore it. To check the service over ADB, run
+
+```sh
+adb shell dumpsys accessibility | grep 'Bound services:'
+```
+
+Look for **Atrium Home Button** in the output.
+
+To enable the service over ADB instead of using the TV menu, first run
+`adb shell settings get secure enabled_accessibility_services`. If the result is
+`null`, run the command below. If other services are listed, use the TV menu
+to keep them enabled. The command replaces the entire list.
+
+```sh
+adb shell settings put secure enabled_accessibility_services app.lumen.launcher/app.lumen.core.system.HomeOverrideService
+```
 
 [HOME_BUTTON.md](HOME_BUTTON.md) covers why this approach was chosen, the
 alternatives, and how to test it.
@@ -105,11 +122,9 @@ It appears in Control Center the next time Atrium starts.
 Atrium never modifies or disables the Google TV launcher by default, so restoring it is simple.
 Start at step 1 and stop when things are back to normal:
 
-1. **Turn off the redirect:** Atrium → Settings → *Open Atrium with Home* → Off.
+1. **Turn off the redirect:** Atrium → Settings → Remote and Home Button → *Open Atrium with Home* → Off.
    Home now goes to Google TV.
 2. **Turn off the service:** Settings → System → Accessibility → Atrium Home Button → Off.
-   Or: `adb shell settings delete secure enabled_accessibility_services`
-   (this clears *all* enabled services; re-add any others you use).
 3. **Uninstall Atrium:**
    ```sh
    adb uninstall app.lumen.launcher
@@ -222,6 +237,13 @@ python3 -m unittest discover -s tools
 ./gradlew testDebugUnitTest :app:assembleRelease
 python3 tools/tv_navigation.py
 ```
+
+### Testing on a physical Chromecast
+
+Keep cold launches on the emulator. On the TV, avoid `am force-stop` and
+`am start -S` because they can [turn off the Home button](#make-the-home-button-open-atrium).
+Use `adb install -r` for updates and open Atrium without `-S`. After testing,
+press Home from Android Settings to verify the redirect still works.
 
 For a presentation-time check on a Chromecast with Continue Watching populated,
 open Atrium, focus the first dock tile, then leave the remote untouched and run

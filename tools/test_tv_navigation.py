@@ -3,6 +3,29 @@ import unittest
 from tv_navigation import frame_times
 
 
+class EmulatorGuardTest(unittest.TestCase):
+    def test_direct_benchmark_calls_stop_before_modifying_a_real_tv(self):
+        from unittest.mock import patch
+        from tv_navigation import APK, benchmark, main, measure_launches, test_wake
+
+        for run, args in [(main, ()), (benchmark, ("candidate", APK)),
+                          (measure_launches, (APK.parent,)), (test_wake, ())]:
+            for prop in ("", "0"):
+                with self.subTest(run=run.__name__, prop=prop), patch(
+                    "tv_navigation.adb", return_value=prop.encode()
+                ) as adb:
+                    with self.assertRaisesRegex(RuntimeError, "Atrium Home Button"):
+                        run(*args)
+                    adb.assert_called_once_with("shell", "getprop ro.kernel.qemu")
+
+    def test_allows_emulator(self):
+        from unittest.mock import patch
+        from tv_navigation import require_emulator
+
+        with patch("tv_navigation.adb", return_value=b"1\n"):
+            require_emulator()
+
+
 class BenchmarkOrderTest(unittest.TestCase):
     def test_alternates_only_paired_runs_and_keeps_labels_with_their_apks(self):
         from pathlib import Path

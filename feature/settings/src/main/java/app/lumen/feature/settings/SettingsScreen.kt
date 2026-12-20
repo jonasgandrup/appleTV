@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -115,6 +116,10 @@ private data class SettingsVisual(@DrawableRes val glyph: Int, val text: String)
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, profiler: HomeProfiler) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var serviceEnabled by remember { mutableStateOf(HomeOverride.isServiceEnabled(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { serviceEnabled = HomeOverride.isServiceEnabled(context) }
+    val needsService = settings.homeOverride && !serviceEnabled
     var page by remember { mutableStateOf(SettingsPage.Main) }
     // The row each page was opened from, which takes focus again on the way back.
     var openedFrom by remember { mutableStateOf(emptyMap<SettingsPage, String>()) }
@@ -207,13 +212,13 @@ fun SettingsScreen(viewModel: SettingsViewModel, profiler: HomeProfiler) {
                 ) { p ->
                     val rows = SettingsRows(focusRow = openedFrom[p], glyph = p.glyph, onVisual = { visual = it })
                     when (p) {
-                        SettingsPage.Main -> MainPage(rows, ::open)
+                        SettingsPage.Main -> MainPage(rows, needsService, ::open)
                         SettingsPage.Appearance -> AppearancePage(rows, settings, viewModel, ::open)
                         SettingsPage.Wallpaper -> WallpaperPage(settings, viewModel, onPreview = { preview = it })
                         SettingsPage.Apps -> AppsPage(rows, settings, viewModel, ::open)
                         SettingsPage.HiddenApps -> HiddenAppsPage(viewModel)
                         SettingsPage.Sound -> SoundPage(rows, settings, viewModel)
-                        SettingsPage.HomeButton -> HomeButtonPage(rows, settings, viewModel)
+                        SettingsPage.HomeButton -> HomeButtonPage(rows, settings, viewModel, serviceEnabled, needsService)
                         SettingsPage.System -> SystemPage(rows, ::open)
                         SettingsPage.Performance -> PerformancePage(rows, profiler, settings, viewModel)
                     }
@@ -348,19 +353,25 @@ private fun SettingsRow(
     onClick: () -> Unit,
 ) {
     val takesFocus = if (rows.focusRow != null) title == rows.focusRow else first
+    // Returning from Android Accessibility can change the hint without moving focus.
+    var focused by remember { mutableStateOf(false) }
+    if (focused) LaunchedEffect(hint, glyph) { rows.onVisual(SettingsVisual(glyph, hint)) }
     MenuRow(
         title = title,
         onClick = onClick,
         value = value,
         chevron = chevron,
-        onFocused = { rows.onVisual(SettingsVisual(glyph, hint)) },
-        modifier = if (takesFocus) Modifier.focusRequester(initial) else Modifier,
+        modifier = (if (takesFocus) Modifier.focusRequester(initial) else Modifier)
+            .onFocusChanged { focused = it.isFocused },
     )
 }
 
+private const val HOME_SERVICE_WARNING =
+    "Home opens Google TV. Turn on “Atrium Home Button” in Android Accessibility."
+
 /** Only topics, as on tvOS's first page. */
 @Composable
-private fun MainPage(rows: SettingsRows, onOpen: (SettingsPage, String) -> Unit) {
+private fun MainPage(rows: SettingsRows, needsService: Boolean, onOpen: (SettingsPage, String) -> Unit) {
     val topics = listOf(
         SettingsPage.Appearance to "Wallpaper, the Top Shelf, the clock and your name.",
         SettingsPage.Apps to "Phone apps, and apps you've hidden.",
@@ -374,7 +385,8 @@ private fun MainPage(rows: SettingsRows, onOpen: (SettingsPage, String) -> Unit)
                 rows,
                 initial,
                 title = topic.title,
-                hint = hint,
+                hint = if (topic == SettingsPage.HomeButton && needsService) HOME_SERVICE_WARNING else hint,
+                value = if (topic == SettingsPage.HomeButton && needsService) "Service Off" else null,
                 first = topic == topics.first().first,
                 chevron = true,
                 glyph = topic.glyph,
@@ -511,19 +523,24 @@ private fun SoundPage(rows: SettingsRows, settings: LauncherSettings, viewModel:
 }
 
 @Composable
-private fun HomeButtonPage(rows: SettingsRows, settings: LauncherSettings, viewModel: SettingsViewModel) {
+private fun HomeButtonPage(
+    rows: SettingsRows,
+    settings: LauncherSettings,
+    viewModel: SettingsViewModel,
+    serviceEnabled: Boolean,
+    needsService: Boolean,
+) {
     val context = LocalContext.current
-    var serviceEnabled by remember { mutableStateOf(HomeOverride.isServiceEnabled(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { serviceEnabled = HomeOverride.isServiceEnabled(context) }
     RowsPage { initial ->
         item {
             SettingsRow(
                 rows,
                 initial,
                 title = "Open Atrium with Home",
-                hint = "Press Home for Atrium, double-press to switch apps, or hold for Control Center.",
-                first = true,
-                value = onOff(settings.homeOverride),
+                hint = if (needsService) HOME_SERVICE_WARNING else
+                    "Press Home for Atrium, double-press to switch apps, or hold for Control Center.",
+                first = !needsService,
+                value = if (needsService) "Inactive" else onOff(settings.homeOverride),
                 onClick = { viewModel.setHomeOverride(!settings.homeOverride) },
             )
         }
@@ -532,10 +549,11 @@ private fun HomeButtonPage(rows: SettingsRows, settings: LauncherSettings, viewM
                 rows,
                 initial,
                 title = "Home Button Service",
-                hint = if (serviceEnabled) {
-                    "Enabled in Accessibility."
-                } else {
-                    "Needed for the Home button, holding it for Control Center, and Sleep. Turn on \"Atrium Home Button\" in Accessibility."
+                first = needsService,
+                hint = when {
+                    needsService -> HOME_SERVICE_WARNING
+                    serviceEnabled -> "Enabled in Accessibility."
+                    else -> "Turn on “Atrium Home Button” in Accessibility to use Home, Control Center and Sleep."
                 },
                 value = if (serviceEnabled) "On" else "Set Up",
                 chevron = true,

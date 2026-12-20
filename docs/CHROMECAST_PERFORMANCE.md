@@ -41,12 +41,14 @@ landed on the second tile. One more Left returned to the first tile.
 
 ### How to compare future builds
 
-- Use the [physical TV tests](INSTALL.md) on the same display and app order.
+- Use the [physical TV tests](INSTALL.md#testing-on-a-physical-chromecast) on the same display and app order.
   Run one warm-up and five measured passes. Each dock pass goes right twice
   and left twice. Only the full runs interleave two Down and two Up taps.
   Dock FPS includes gaps between taps. Vertical timing isolates each move.
-- Use the median of five warm restarts for Home's initial focus signal.
-  This excludes the time for all recommendations to finish loading.
+- Keep force-stop trials on the emulator to preserve Atrium Home Button.
+  For warm returns on the TV, measure from pressing Home in Settings until
+  the dock has focus. Report the median of five returns separately from the
+  restart numbers above.
 - For input, use three Perfetto traces of 14 injected taps each. Move right
   three times, left three times, then repeat two Down and two Up taps twice.
   Take the median of the three trace medians. Timing ends at the first
