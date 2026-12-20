@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.text.Collator
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Discovers launchable apps and keeps the list current as packages are installed,
@@ -91,12 +93,17 @@ class AppRepository(context: Context, scope: CoroutineScope) {
             // Overlap two batches on IO without sharing mutable drawing state or
             // publishing a partial list. Incremental scans remain serial.
             val pending = entries.values.toList()
+            // Scope the index to this query. It never keeps removed apps alive.
+            val artwork = SharedArtwork<Bitmap>(Bitmap::sameAs)
+            if (changed != null) {
+                for (app in cache.values) artwork.seed(app.accentColor, app.art)
+            }
             val loaded = if (changed == null && pending.size > 1) coroutineScope {
                 val split = pending.size / 2
-                val second = async { render(pending.subList(split, pending.size), IconSampler()) }
-                render(pending.subList(0, split), accents) + second.await()
+                val second = async { render(pending.subList(split, pending.size), IconSampler(), artwork) }
+                render(pending.subList(0, split), accents, artwork) + second.await()
             } else {
-                render(pending, accents)
+                render(pending, accents, artwork)
             }
             for (app in loaded) cache[app.packageName] = app
         }
@@ -113,22 +120,40 @@ class AppRepository(context: Context, scope: CoroutineScope) {
         }
     }
 
-    private fun render(entries: List<Pair<ResolveInfo, Boolean>>, sampler: IconSampler) =
-        entries.mapNotNull { (info, isTv) ->
+    private fun render(
+        entries: List<Pair<ResolveInfo, Boolean>>,
+        sampler: IconSampler,
+        artwork: SharedArtwork<Bitmap>,
+    ): List<AppInfo> {
+        // Only a private working bitmap can be reused. Published artwork is
+        // read-only, even if a package disappears during rendering.
+        var spare: Bitmap? = null
+        return entries.mapNotNull { (info, isTv) ->
             // One package can disappear while its resources are being read.
-            runCatching { load(info, isTv, sampler) }.getOrNull()
+            runCatching {
+                val bitmap = spare ?: Bitmap.createBitmap(BANNER_WIDTH_PX, BANNER_HEIGHT_PX, Bitmap.Config.ARGB_8888)
+                if (spare != null) bitmap.eraseColor(0)
+                spare = null
+                val app = load(info, isTv, sampler, bitmap, artwork)
+                if (app.art !== bitmap) spare = bitmap
+                app
+            }.getOrNull()
         }
+    }
 
-    private fun load(info: ResolveInfo, isTv: Boolean, sampler: IconSampler): AppInfo {
+    private fun load(
+        info: ResolveInfo, isTv: Boolean, sampler: IconSampler, bitmap: Bitmap, artwork: SharedArtwork<Bitmap>,
+    ): AppInfo {
         val activity = info.activityInfo
         val iconDrawable = activity.loadIcon(pm)
         val accent = sampler.sample(iconDrawable)
         val banner = if (isTv) activity.loadBanner(pm) else null
+        TileArt.render(banner, iconDrawable, accent, bitmap)
         return AppInfo(
             packageName = activity.packageName,
             activityName = activity.name,
             label = info.loadLabel(pm).toString().trim(),
-            art = TileArt.render(banner, iconDrawable, accent, BANNER_WIDTH_PX, BANNER_HEIGHT_PX),
+            art = artwork.share(accent, bitmap),
             accentColor = accent,
             category = AppCategory.from(activity.applicationInfo.category),
             isTvApp = isTv,
@@ -139,5 +164,22 @@ class AppRepository(context: Context, scope: CoroutineScope) {
         // Tile art is kept for every installed app, so it's only as large as a focused tile is drawn: 291 px wide.
         const val BANNER_WIDTH_PX = 320
         const val BANNER_HEIGHT_PX = 180
+    }
+}
+
+
+/** Apps from the same vendor can have identical launcher cards. Use the
+ * accent only to find a candidate, then compare the entire rendered image.
+ * One comparison per app even for a directory of monochrome icons. */
+internal class SharedArtwork<T : Any>(private val same: (T, T) -> Boolean) {
+    private val byAccent = ConcurrentHashMap<Int, T>()
+
+    fun seed(accent: Int, image: T) {
+        byAccent.putIfAbsent(accent, image)
+    }
+
+    fun share(accent: Int, image: T): T {
+        val existing = byAccent.putIfAbsent(accent, image) ?: return image
+        return if (same(existing, image)) existing else image
     }
 }

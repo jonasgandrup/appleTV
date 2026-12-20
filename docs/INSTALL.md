@@ -303,7 +303,9 @@ prepares the saved arrangement. This frame is the first display. The separate
 fully drawn measurement waits for the Home screen to request focus. Returning
 to an existing Home skips the launch mark. For each cold launch, the emulator
 also saves Android's frame timings in `startup-frames-<trial>.txt` alongside
-the launch log.
+the launch log. On a fresh start with dock focus, the clock and grid labels
+wait two frames so the visible tiles can draw first. During the scan, apps
+can share a rendered tile bitmap only after a full pixel comparison.
 
 The launcher's nonessential work waits for smooth frames at the current TV
 refresh rate. During navigation, provider refreshes and speculative downloads
@@ -311,7 +313,10 @@ give the remote a brief head start. Continuous input can defer a refresh for
 up to 700 ms. While moving, the dock samples its blurred background at up to
 480 pixels across, including at native 4K. The resting dock stays sharp.
 On Android 13 and later, repeated late frames during movement lower this
-limit to 320 pixels. Twelve consecutive on-time frames restore the higher
+limit to 320 pixels. For opaque stage images, this mode blends the blurred
+sample in a small software bitmap to avoid an extra GPU render pass. It
+measures existing dock draws without scheduling additional frames.
+Twelve consecutive on-time frames restore the higher
 budget. The rim and tiles stay at full resolution. The controller runs
 independently of the optional performance recorder. Leaving Home clears
 inactive stage images and scratch buffers without recycling visible art.

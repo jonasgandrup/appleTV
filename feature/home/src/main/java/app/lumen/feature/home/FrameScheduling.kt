@@ -58,6 +58,24 @@ internal class MotionPressure {
     var compact = false
         private set
 
+    private var last = 0L
+    private var budget = smoothFrameBudgetNs(60f)
+
+    fun reset(frameBudget: Long) {
+        last = 0L
+        budget = frameBudget
+        score = 0
+        compact = false
+    }
+
+    /** Observe existing dock draws. Zero ends a burst without counting
+     * the idle interval or starting another frame callback. */
+    fun onDraw(frame: Long): Boolean {
+        if (last > 0L && frame > last) sample(frame - last, budget)
+        last = frame
+        return compact
+    }
+
     fun sample(gapNs: Long, budgetNs: Long) {
         if (gapNs !in 1..250_000_000L) return
         score = if (gapNs > budgetNs) minOf(12, score + 3) else maxOf(0, score - 1)

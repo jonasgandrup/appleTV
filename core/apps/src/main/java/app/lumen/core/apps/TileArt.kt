@@ -26,15 +26,14 @@ import kotlin.math.roundToInt
  */
 internal object TileArt {
 
-    fun render(banner: Drawable?, icon: Drawable, accent: Int, width: Int, height: Int): Bitmap {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    /** The caller owns a transparent destination until this draw completes. */
+    fun render(banner: Drawable?, icon: Drawable, accent: Int, bitmap: Bitmap) {
         val canvas = Canvas(bitmap)
         if (banner != null && isSharp(banner)) {
             drawBanner(canvas, banner, accent)
         } else {
             drawIconCard(canvas, icon, accent)
         }
-        return bitmap
     }
 
     /** Raster banners narrower than this are upscaled so far that they look soft on a TV. */

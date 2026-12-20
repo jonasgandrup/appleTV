@@ -37,8 +37,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -240,12 +238,7 @@ internal fun AppGrid(
     // receive the first Down. Leave the first focus frame to the dock
     // before composing the lower rows. Restored positions, folders and
     // launches into an empty dock need all rows at once.
-    var complete by remember { mutableStateOf(!deferLowerRows || tiles.size <= LumenDimens.TilesPerRow) }
-    if (!complete) LaunchedEffect(Unit) {
-        repeat(2) { withFrameNanos { } }
-        complete = true
-    }
-    val visibleTiles = if (complete) tiles else tiles.take(LumenDimens.TilesPerRow)
+    val visibleTiles = if (deferLowerRows) tiles.take(LumenDimens.TilesPerRow) else tiles
     val columns = LumenDimens.TilesPerRow
     val rows = (visibleTiles.size + columns - 1) / columns
     val bottom = with(LocalDensity.current) { GridBottomPadding.roundToPx() }
@@ -293,6 +286,7 @@ internal fun AppGrid(
                             lifted = tile.key == lifted?.key,
                             modifier = placement,
                             tileModifier = navigation,
+                            showLabel = !deferLowerRows,
                         )
                         is GridTile.Folder -> FolderTile(
                             folder = tile.item,

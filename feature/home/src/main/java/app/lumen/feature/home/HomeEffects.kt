@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.UpNextItem
 import kotlinx.coroutines.delay
@@ -131,32 +131,11 @@ internal fun HomeFocusEffects(
     drop: () -> Unit,
 ) {
     val windowInfo = LocalWindowInfo.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val view = LocalView.current
-    // Independent of the optional profiler. No callbacks while idle or
-    // asleep. The gap across separate movements is not a missed frame.
-    LaunchedEffect(lifecycle, view, ui) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val pressure = MotionPressure()
-            try {
-                snapshotFlow { ui.motion.running || ui.scroll.state.isScrollInProgress || ui.liveFrost.previous != null }
-                    .collectLatest { moving ->
-                        if (!moving) return@collectLatest
-                        val budget = smoothFrameBudgetNs(view.display?.refreshRate ?: 60f)
-                        var last = withFrameNanos { it }
-                        while (true) {
-                            val frame = withFrameNanos { it }
-                            pressure.sample(frame - last, budget)
-                            ui.liveFrost.compactLens = pressure.compact
-                            last = frame
-                        }
-                    }
-            } finally {
-                // A sleep or switching apps may swallow the key-up event.
-                ui.resetRemote()
-                ui.liveFrost.compactLens = false
-            }
-        }
+    LifecycleResumeEffect(view, ui) {
+        ui.motionPressure.reset(smoothFrameBudgetNs(view.display?.refreshRate ?: 60f))
+        // A sleep or switching apps may swallow the key-up event.
+        onPauseOrDispose { ui.resetRemote() }
     }
     // If the last program goes while focus is on it, focus needs somewhere to land.
     LaunchedEffect(continueWatching.isEmpty()) {

@@ -31,6 +31,18 @@ class FrameSchedulingTest {
         assertFalse(pressure.compact)
     }
 
+    @Test fun drawObserverIgnoresIdleAndResetsAfterWake() {
+        val pressure = MotionPressure()
+        repeat(10) {
+            assertFalse(pressure.onDraw(1_000_000L + it * 100_000_000L))
+            pressure.onDraw(0)
+        }
+        repeat(5) { pressure.onDraw(1_000_000_000L + it * 33_333_333L) }
+        assertTrue(pressure.compact)
+        pressure.reset(smoothFrameBudgetNs(30f))
+        repeat(10) { assertFalse(pressure.onDraw(1_000_000L + it * 33_333_333L)) }
+    }
+
     @Test fun smoothFramesFollowTheActualDisplayPeriod() {
         for (rate in listOf(24f, 30f, 50f, 59.94f, 60f, 120f)) {
             val budget = smoothFrameBudgetNs(rate)

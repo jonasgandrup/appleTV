@@ -16,6 +16,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -189,6 +191,20 @@ fun HomeScreen(
             // fade frame. On the way down it stays placed through the last frame.
             val placeStage = remember(ui) { derivedStateOf { !ui.browsingBelow || stageAlpha.value > 0f } }
 
+            // The first Home frame needs every visible tile and a focus
+            // target, but no grid labels or clock glass. In particular, avoid
+            // compiling the clock's temporary edge shader over a blank stage.
+            // Restore the full layout immediately on a return from Settings.
+            val startOnDock = remember(ui) {
+                dock.isNotEmpty() && !ui.browsingBelow && ui.openFolderId == null && viewModel.lastFocusKey == null
+            }
+            val details by produceState(!startOnDock, ui) {
+                if (startOnDock) {
+                    repeat(2) { withFrameNanos { } }
+                    value = true
+                }
+            }
+
             StageBackdrop(
                 hero = focused,
                 wallpaper = state.settings.wallpaper,
@@ -273,16 +289,14 @@ fun HomeScreen(
                         lifted = editor.lifted,
                         firstTileFocus = if (dock.isEmpty()) ui.firstFocus else null,
                         settingsFocus = ui.settingsFocus,
-                        deferLowerRows = remember(ui) {
-                            dock.isNotEmpty() && !ui.browsingBelow && ui.openFolderId == null && viewModel.lastFocusKey == null
-                        },
+                        deferLowerRows = !details && dock.isNotEmpty() && !editor.active,
                         modifier = Modifier.onFocusChanged { if (it.hasFocus) ui.browsingBelow = true },
                     )
                 }
             }
 
             // The top-right corner, on the stage only: the clock opens Control Center. Settings is a tile at the grid's end, as on tvOS.
-            if (state.settings.showClock) {
+            if (state.settings.showClock && details) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)

@@ -71,7 +71,11 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     private val navigating get() = motion.running || scroll.state.isScrollInProgress
     // Horizontal focus can start a bring-into-view operation with no
     // vertical displacement. Keep the cached glass in that case.
-    val liveFrost = LiveFrost { motion.running || (scroll.state.isScrollInProgress && scroll.value > 0f) }
+    val motionPressure = MotionPressure()
+    val liveFrost = LiveFrost(
+        compactAt = motionPressure::onDraw,
+        dockMoving = { motion.running || (scroll.state.isScrollInProgress && scroll.value > 0f) },
+    )
 
     // Horizontal moves may not scroll at all. Give the lift and backdrop
     // priority over provider and prefetch work, without a timer per press.

@@ -53,12 +53,16 @@ class LumenApplication : Application() {
 class AppContainer(context: Context, private val scope: CoroutineScope) {
     val apps = AppRepository(context, scope)
     val settings = SettingsRepository(context)
-    // Load the saved frame history off the launch path, when Home starts observing it.
+    // Keep HandlerThread startup off the UI thread during the catalog scan.
     val profiler by lazy { HomeProfiler(context) }
     val launcher = AppLauncher(context)
     val topShelf = TopShelfRepository(context)
     val wallpapers = WallpaperLibrary(context)
     val home = homeCatalog(apps, settings, topShelf, scope)
+
+    init {
+        scope.launch(Dispatchers.IO) { profiler }
+    }
 
     // SoundPool creation and WAV generation can both block. Build once on IO
     // and publish only the ready pool, respecting the user's sound preference.

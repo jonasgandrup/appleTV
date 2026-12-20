@@ -41,6 +41,7 @@ import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireGraphicsContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -73,9 +74,10 @@ val LocalGlassBackdrop = compositionLocalOf<ImageBitmap?> { null }
  * only while drawing, so a new image repaints glass without recomposing anything.
  */
 @Stable
-class LiveFrost(internal val dockMoving: () -> Boolean = { false }) {
-    /** Reduce only the blurred sample during sustained slow motion. */
-    var compactLens by mutableStateOf(false)
+class LiveFrost(
+    internal val compactAt: (Long) -> Boolean = { false },
+    internal val dockMoving: () -> Boolean = { false },
+) {
     var image by mutableStateOf<ImageBitmap?>(null)
     var previous by mutableStateOf<ImageBitmap?>(null)
     /** How far [image] has faded in over [previous], 0..1. */
@@ -119,6 +121,7 @@ private class LiquidGlassNode(
     private var window = IntSize.Zero
     private var layer: GlassLayer? = null
     private var movingLens: GraphicsLayer? = null
+    private var compact: CompactDock? = null
     private var outsideWindow = false
     private var fadingLayer: GlassLayer? = null
 
@@ -171,6 +174,7 @@ private class LiquidGlassNode(
         fadingLayer?.graphics?.let(graphics::releaseGraphicsLayer)
         movingLens?.let(graphics::releaseGraphicsLayer)
         movingLens = null
+        compact = null
         layer = null
         fadingLayer = null
     }
@@ -221,10 +225,23 @@ private class LiquidGlassNode(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frost != null &&
             (previous != null || frost.dockMoving())
         ) {
-            drawAnimatedDock(shape, backdrop, previous, fade)
+            // Android's frame timestamp stays constant across repeated
+            // recordings in one traversal. Never request a frame to sample it.
+            val reduced = frost.compactAt(currentValueOf(LocalView).drawingTime * 1_000_000L)
+            if (reduced && live != null && !live.hasAlpha && previous?.hasAlpha != true) {
+                val small = shape.compactSize
+                val buffer = compact?.takeIf { it.size == small }
+                    ?: CompactDock(small).also { compact = it }
+                val frame = buffer.frame(live, previous, fade, origin, window, size, shape.radius)
+                drawImage(frame, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+                drawGlassRim(corner, CLEAR_RIM_STRENGTH, shape.rim)
+            } else {
+                drawAnimatedDock(shape, backdrop, previous, fade)
+            }
             drawContent()
             return
         }
+        if (clear) frost?.compactAt?.invoke(0L)
         if (previous != null) {
             // Keep the shadow on the bottom layer only. The clock can then
             // fade between cached endpoints without redrawing five shadow
@@ -261,7 +278,7 @@ private class LiquidGlassNode(
             pivotOffset = Offset.Zero
             movingLens = this
         }
-        val small = if (liveFrost?.compactLens == true) shape.compactSize else shape.lensSize
+        val small = shape.lensSize
         lens.scaleX = size.width / small.width
         lens.scaleY = size.height / small.height
         lens.record(shape.density, layoutDirection, small) {
