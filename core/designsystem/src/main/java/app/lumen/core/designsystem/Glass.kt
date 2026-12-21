@@ -7,10 +7,12 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -80,11 +82,16 @@ val LocalGlassBackdrop = compositionLocalOf<ImageBitmap?> { null }
 class LiveFrost(
     internal val compactAt: (Long) -> Boolean = { false },
     internal val dockMoving: () -> Boolean = { false },
+    /** The unobscured stage behind the dock already contains this exact crossfade. */
+    internal val overStage: () -> Boolean = { false },
 ) {
     var image by mutableStateOf<ImageBitmap?>(null)
     var previous by mutableStateOf<ImageBitmap?>(null)
     /** How far [image] has faded in over [previous], 0..1. */
     var fade by mutableFloatStateOf(1f)
+    // A dock showing just its lighting needs to know only when to switch
+    // from and back to the full lens, not the weight of each frame.
+    internal val blending by derivedStateOf(structuralEqualityPolicy()) { fade > 0f && fade < 1f }
     /** A much softer, darker copy for filling the screen behind tiles. See [backgroundFrosted]. */
     var background by mutableStateOf<ImageBitmap?>(null)
 }
@@ -124,8 +131,7 @@ private class LiquidGlassNode(
     private var window = IntSize.Zero
     private var layer: GlassLayer? = null
     private var movingLens: GraphicsLayer? = null
-    private var regular: CompactDock? = null
-    private var compact: CompactDock? = null
+    private var dock: DockBuffers? = null
     private var warming = false
     private var outsideWindow = false
     private var fadingLayer: GlassLayer? = null
@@ -179,8 +185,7 @@ private class LiquidGlassNode(
         fadingLayer?.graphics?.let(graphics::releaseGraphicsLayer)
         movingLens?.let(graphics::releaseGraphicsLayer)
         movingLens = null
-        regular = null
-        compact = null
+        dock = null
         warming = false
         layer = null
         fadingLayer = null
@@ -222,17 +227,23 @@ private class LiquidGlassNode(
         val frost = liveFrost
         val live = frost?.image
         val backdrop = (live ?: fixedBackdrop)?.takeIf { window != IntSize.Zero }
+        val isDock = clear && tint == LumenColors.GlassTintClear
+        val opaqueDock = isDock && live != null && !live.hasAlpha && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (opaqueDock) prepareDock(shape)
+        val buffers = if (opaqueDock) dock?.takeIf { it.matches(shape) } else null
+        // The visible stage already carries the blend. Avoid subscribing the
+        // dock's display list to each fade tick. A vertical move immediately
+        // switches back to sampling, since the rows slide over darker frost.
+        if (buffers != null && backdrop != null && frost != null && frost.previous?.hasAlpha == false &&
+            !frost.dockMoving() && frost.overStage() && frost.blending
+        ) {
+            drawDockFrame(shape, buffers.lighting)
+            drawContent()
+            return
+        }
         val fade = if (live != null && backdrop != null) frost.fade else 1f
         val previous = frost?.previous?.takeIf { fade < 1f && backdrop != null }
-        // In a dock fade, blending two full-width glass layers can cost more
-        // than drawing the rest of the UI. Blend at the lens resolution while
-        // the sample changes. Keep the rim sharp and restore the exact resting
-        // image once, after the fade and vertical movement have both ended.
-        if (clear && tint == LumenColors.GlassTintClear && live != null && !live.hasAlpha &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        ) prepareDock(shape)
-        if (clear && tint == LumenColors.GlassTintClear && backdrop != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frost != null &&
+        if (isDock && backdrop != null && frost != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             (previous != null || frost.dockMoving())
         ) {
             // Android's frame timestamp stays constant across repeated
@@ -241,18 +252,12 @@ private class LiquidGlassNode(
             // Use the prepared lens from the first vertical frame too. Waiting
             // for several missed refreshes would put an extra offscreen pass
             // on the busiest frames. Pressure only changes the sample size.
-            val stationaryFade = previous != null && !frost.dockMoving()
-            val buffer = if (reduced) compact else regular
-            val small = if (reduced) shape.compactSize else shape.lensSize
-            if (stationaryFade && fade == 0f && layer.matches(shape, previous)) {
+            if (previous != null && fade == 0f && !frost.dockMoving() && layer.matches(shape, previous)) {
                 layer.graphics.alpha = 1f
                 drawLayer(layer.graphics)
-            } else if (live != null && !live.hasAlpha &&
-                previous?.hasAlpha != true && buffer != null && buffer.size == small
-            ) {
-                val frame = buffer.frame(live, previous, fade, origin, window, size, shape.radius)
-                drawImage(frame, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
-                drawGlassRim(corner, CLEAR_RIM_STRENGTH, shape.rim)
+            } else if (buffers != null && previous?.hasAlpha != true) {
+                val lens = if (reduced) buffers.compact else buffers.regular
+                drawDockFrame(shape, lens.frame(backdrop, previous, fade, origin, window, size, shape.radius))
             } else {
                 drawAnimatedDock(shape, backdrop, previous, fade)
             }
@@ -289,21 +294,19 @@ private class LiquidGlassNode(
         drawContent()
     }
 
+    private fun DrawScope.drawDockFrame(shape: GlassShape, image: ImageBitmap) {
+        drawImage(image, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+        drawGlassRim(corner, CLEAR_RIM_STRENGTH, shape.rim)
+    }
+
     // Build both lens sizes on a worker. Until they arrive, the existing
     // animated shader can handle a key press without blocking on allocation.
     // Keep the buffers across pressure changes, but never across detach.
     private fun prepareDock(shape: GlassShape) {
-        val normal = shape.lensSize
-        val reduced = shape.compactSize
-        if (warming || (regular?.size == normal && compact?.size == reduced)) return
+        if (warming || dock?.matches(shape) == true) return
         warming = true
         coroutineScope.launch {
-            val buffers = withContext(Dispatchers.Default) {
-                val full = CompactDock(normal)
-                full to if (normal == reduced) full else CompactDock(reduced)
-            }
-            regular = buffers.first
-            compact = buffers.second
+            dock = withContext(Dispatchers.Default) { DockBuffers(shape) }
             warming = false
         }
     }
@@ -398,6 +401,18 @@ private class LiquidGlassNode(
         }
         drawGlassRim(corner, if (clear) CLEAR_RIM_STRENGTH else GLASS_RIM_STRENGTH, shape.rim)
     }
+}
+
+/** The mask depends on the physical corner and aspect ratio, even when
+ * rounding results in the same sampling dimensions. */
+private class DockBuffers(shape: GlassShape) {
+    private val size = shape.size
+    private val radius = shape.radius
+    val regular = CompactDock(shape.lensSize)
+    val compact = if (shape.compactSize == regular.size) regular else CompactDock(shape.compactSize)
+    val lighting = regular.lightingOverlay(size, radius)
+
+    fun matches(shape: GlassShape) = shape.size == size && shape.radius == radius
 }
 
 /** What a sheet of glass of one size looks like, worked out once rather than on every draw. */

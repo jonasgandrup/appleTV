@@ -277,35 +277,12 @@ fun AppTile(
                         else -> 24.dp.toPx() * focusAlpha
                     }
                     this.shape = shape
-                }
-                .drawWithCache {
-                    // Moving focus only changes intensity. Rebuild the gradients
-                    // when the tile changes size or a nudge moves its highlight.
-                    val shift = nudge?.value ?: Offset.Zero
-                    val corner = CornerRadius(LumenDimens.TileCorner.toPx())
-                    val rim = glassRimBrush(size)
-                    val light = Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(
-                            size.width * (0.3f - shift.x * 0.35f),
-                            size.height * (-0.1f - shift.y * 0.35f),
-                        ),
-                        radius = size.width * 0.75f,
-                    )
-                    onDrawWithContent {
-                        drawContent()
-                        val intensity = focus.value.coerceIn(0f, 1f)
-                        if (intensity > 0f) {
-                            drawRoundRect(light, cornerRadius = corner, alpha = intensity)
-                            drawGlassRim(LumenDimens.TileCorner, 0.7f * intensity, rim)
-                        }
-                    }
                 },
         ) {
             // Keep the poster and resting rim cached through focus changes.
             // Sample the crop through the rounded rectangle in one draw so
             // moving a cached tile needs no additional clip. The outer layer
-            // owns the moving highlight, shadow and scale.
+            // owns the shadow and scale.
             Spacer(
                 Modifier.fillMaxSize()
                     .semantics {
@@ -337,6 +314,33 @@ fun AppTile(
                 val inset = width * BADGE_INSET
                 TileBadge(it, Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = inset))
             }
+            // Fade the two highlights as layer properties. Focus changes no
+            // longer invalidate the tile's display list on every spring tick.
+            // ModulateAlpha applies the same intensity to each draw as before.
+            Spacer(
+                Modifier.matchParentSize()
+                    .graphicsLayer {
+                        alpha = focus.value.coerceIn(0f, 1f)
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    }
+                    .drawWithCache {
+                        val shift = nudge?.value ?: Offset.Zero
+                        val corner = CornerRadius(LumenDimens.TileCorner.toPx())
+                        val rim = glassRimBrush(size)
+                        val light = Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(
+                                size.width * (0.3f - shift.x * 0.35f),
+                                size.height * (-0.1f - shift.y * 0.35f),
+                            ),
+                            radius = size.width * 0.75f,
+                        )
+                        onDrawBehind {
+                            drawRoundRect(light, cornerRadius = corner)
+                            drawGlassRim(LumenDimens.TileCorner, 0.7f, rim)
+                        }
+                    },
+            )
         }
         if (showLabel) {
             Spacer(Modifier.height(11.dp))

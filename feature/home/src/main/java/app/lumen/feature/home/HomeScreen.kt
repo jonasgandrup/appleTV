@@ -1,6 +1,5 @@
 package app.lumen.feature.home
 
-import android.graphics.Bitmap
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -40,7 +39,6 @@ import app.lumen.core.designsystem.LumenText
 import app.lumen.core.designsystem.LumenType
 import app.lumen.core.designsystem.liquidGlass
 import app.lumen.core.designsystem.rememberFrostedWallpaper
-import app.lumen.core.settings.Wallpaper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -204,7 +202,7 @@ fun HomeScreen(
                 }
             }
 
-            StageBackdrop(
+            Backdrop(
                 hero = focused,
                 wallpaper = state.settings.wallpaper,
                 ambient = state.settings.ambientBackdrop && !state.settings.performanceMode,
@@ -323,25 +321,6 @@ fun HomeScreen(
             HomeOverlays(ui, state, viewModel, device, openFolder, folderActions, shelfDock)
         }
     }
-}
-
-/** [Backdrop] lit by the [hero]; reading it here keeps focus changes from recomposing the screen. */
-@Composable
-private fun StageBackdrop(
-    hero: State<AppInfo?>,
-    wallpaper: Wallpaper,
-    ambient: Boolean,
-    glow: State<Bitmap?>,
-    below: State<Float>,
-    ui: HomeScreenState,
-) {
-    Backdrop(
-        wallpaper = wallpaper,
-        app = if (ambient) hero.value else null,
-        glow = if (ambient) glow.value else null,
-        below = below,
-        ui = ui,
-    )
 }
 
 @Composable

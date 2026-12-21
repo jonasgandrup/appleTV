@@ -260,12 +260,19 @@ internal fun AppGrid(
                     val entry = if (index == 0 && firstTileFocus != null) {
                         Modifier.focusRequester(firstTileFocus)
                     } else Modifier
-                    // A vertical tap in the grid has a known destination.
-                    // Avoid a geometric search through every placed tile.
+                    // Avoid searching every placed tile when the neighbor
+                    // is known. Grid columns are placed in physical X order.
                     // Let Compose handle short last rows, dock restoration
                     // and the editor, where tiles can be between positions.
                     val navigation = if (scroll != null) {
                         entry.focusProperties {
+                            val column = index % columns
+                            if (column > 0) {
+                                visibleTiles[index - 1].requester(actions, settingsFocus)?.let { left = it }
+                            }
+                            if (column + 1 < columns) {
+                                visibleTiles.getOrNull(index + 1)?.requester(actions, settingsFocus)?.let { right = it }
+                            }
                             val upper = visibleTiles.getOrNull(index - columns)
                             val lower = visibleTiles.getOrNull(index + columns)
                             if (upper != null) {

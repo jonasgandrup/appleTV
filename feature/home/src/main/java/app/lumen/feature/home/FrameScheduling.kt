@@ -68,7 +68,7 @@ internal class MotionPressure {
         compact = false
     }
 
-    /** Observe existing dock draws. Zero ends a burst without counting
+    /** Observe existing stage and dock draws. Zero ends a burst without counting
      * the idle interval or starting another frame callback. */
     fun onDraw(frame: Long): Boolean {
         if (last > 0L && frame > last) sample(frame - last, budget)

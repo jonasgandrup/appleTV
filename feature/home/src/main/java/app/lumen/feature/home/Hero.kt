@@ -3,11 +3,10 @@ package app.lumen.feature.home
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -37,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -50,9 +50,9 @@ import app.lumen.core.designsystem.LumenColors
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.WallpaperBackground
 import app.lumen.core.designsystem.backgroundFrosted
-import app.lumen.core.designsystem.blurred
 import app.lumen.core.designsystem.prepareFrostShader
 import app.lumen.core.designsystem.renderGradient
+import app.lumen.core.designsystem.tonedBlur
 import app.lumen.core.settings.GradientPreset
 import app.lumen.core.settings.Wallpaper
 import kotlin.math.roundToInt
@@ -204,16 +204,15 @@ private const val SHELF_ART_RECHECK_MS = 20_000L
 @Composable
 internal fun Backdrop(
     wallpaper: Wallpaper,
-    app: AppInfo?,
+    hero: State<AppInfo?>,
+    ambient: Boolean,
     /** A thumbnail whose color lights the stage. */
-    glow: Bitmap?,
+    glow: State<Bitmap?>,
     below: State<Float>,
     ui: HomeScreenState,
 ) {
     val frost = ui.liveFrost
     val preset = (wallpaper as? Wallpaper.Gradient)?.preset
-    val art = app?.art
-    val accent = app?.accentColor
     var current by remember { mutableStateOf<ImageBitmap?>(null) }
     var previous by remember { mutableStateOf<ImageBitmap?>(null) }
     val fade = remember { Animatable(1f) }
@@ -224,32 +223,42 @@ internal fun Backdrop(
     // Deliver a cache hit to the animator without waiting for another
     // composition. A miss can load while the previous fade finishes.
     val ready = remember { MutableStateFlow<StageTransition?>(null) }
-    LaunchedEffect(preset, art, glow, accent) {
-        val key = StageKey(preset, art, glow, accent)
-        val cached = recent[key]
-        if (cached != null) {
-            // While crossing the dock, give the lift and outgoing shelf the
-            // first frames. A new target cancels the wait, not the current
-            // blend. A program selection within the shelf still fades at once.
-            val dockChange = current != null && current !== cached.image &&
-                ui.dockHasFocus && !ui.browsingBelow
-            if (dockChange) delay(DOCK_FADE_SETTLE_MS)
-            ready.value = StageTransition(cached, if (dockChange) DOCK_FADE_MS else CACHED_FADE_MS)
-            return@LaunchedEffect
+    // Observe the key outside composition. Rapid presses can supersede a
+    // pending bake without recomposing the backdrop or interrupting its fade.
+    LaunchedEffect(preset, ambient, hero, glow, ui) {
+        snapshotFlow {
+            val app = if (ambient) hero.value else null
+            StageKey(preset, app?.art, if (ambient) glow.value else null, app?.accentColor)
+        }.collectLatest { key ->
+            val cached = recent[key]
+            if (cached != null) {
+                // While crossing the dock, give the lift and outgoing shelf the
+                // first frames. A new target cancels the wait, not the current
+                // blend. A program selection within the shelf still fades at once.
+                val dockChange = current != null && current !== cached.image &&
+                    ui.dockHasFocus && !ui.browsingBelow
+                if (dockChange) delay(DOCK_FADE_SETTLE_MS)
+                ready.value = StageTransition(cached, if (dockChange) DOCK_FADE_MS else CACHED_FADE_MS)
+                return@collectLatest
+            }
+            // Keep the longer debounce for CPU work on a new app or program.
+            if (current != null) delay(BACKDROP_SETTLE_MS)
+            val result = withContext(Dispatchers.Default) {
+                val art = key.art
+                val washedOut = key.glow == null && art != null && isWashedOut(art)
+                val baked = bakeBackdrop(
+                    preset, key.glow ?: art.takeUnless { washedOut },
+                    if (washedOut) key.accent?.let(::accentWash) else null,
+                )
+                val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()
+                if (background != null) prepareFrostShader()
+                baked.prepareToDraw()
+                background?.prepareToDraw()
+                StageImages(baked.asImageBitmap(), background?.asImageBitmap())
+            }
+            recent[key] = result
+            ready.value = StageTransition(result, BACKDROP_FADE_MS)
         }
-        // Keep the longer debounce for CPU work on a new app or program.
-        if (current != null) delay(BACKDROP_SETTLE_MS)
-        val result = withContext(Dispatchers.Default) {
-            val washedOut = glow == null && art != null && isWashedOut(art)
-            val baked = bakeBackdrop(preset, glow ?: art.takeUnless { washedOut }, if (washedOut) accent?.let(::accentWash) else null)
-            val background = baked.takeUnless { it.hasAlpha() }?.backgroundFrosted()
-            if (background != null) prepareFrostShader()
-            baked.prepareToDraw()
-            background?.prepareToDraw()
-            StageImages(baked.asImageBitmap(), background?.asImageBitmap())
-        }
-        recent[key] = result
-        ready.value = StageTransition(result, BACKDROP_FADE_MS)
     }
 
     LaunchedEffect(ready, frost) {
@@ -286,6 +295,7 @@ internal fun Backdrop(
 
     // Crossfade the small blurred images at source resolution. Only the result needs
     // to cover the screen. A full-size photo wallpaper stays outside this layer.
+    val view = LocalView.current
     val stage = rememberGraphicsLayer()
     val blend = remember { StageBlend() }
     val mesh = remember { lazy(LazyThreadSafetyMode.NONE) { StageMesh() } }
@@ -323,6 +333,12 @@ internal fun Backdrop(
                 }
                 val mix = fade.value
                 val outgoing = if (mix < 1f) previous else null
+                // During horizontal fades the glass can reuse one display
+                // list. Sample the stage on the same TVs as the moving lens.
+                // Repeated timestamps in one traversal count only once.
+                if (blur == 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ui.motionPressure.onDraw(if (outgoing != null) view.drawingTime * 1_000_000L else 0L)
+                }
                 if (mix == 0f && blur == 0f && outgoing != null) {
                     // A zero-weight blend is still the outgoing frame.
                     drawImage(outgoing, dstSize = stretched)
@@ -442,19 +458,11 @@ private const val ACCENT_MIN_SATURATION = 0.45f
  * it and a dim picture doesn't leave the screen black. Small, as the screen draws it stretched and
  * smooth. Blocking.
  */
-private fun stageBlur(source: Bitmap): Bitmap {
-    val soft = Bitmap.createScaledBitmap(source, STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT, true).blurred(STAGE_BLUR_RADIUS)
-    val pixels = IntArray(STAGE_BLUR_WIDTH * STAGE_BLUR_HEIGHT).also { soft.getPixels(it, 0, STAGE_BLUR_WIDTH, 0, 0, STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT) }
-    val luminance = pixels.sumOf { (0.2126 * (it shr 16 and 0xFF) + 0.7152 * (it shr 8 and 0xFF) + 0.0722 * (it and 0xFF)) / 255.0 } / pixels.size
-    val gain = (STAGE_LUMINANCE / luminance.toFloat().coerceAtLeast(0.01f)).coerceIn(STAGE_MIN_GAIN, STAGE_MAX_GAIN)
-    val matrix = ColorMatrix().apply {
-        setSaturation(STAGE_SATURATION)
-        postConcat(ColorMatrix().apply { setScale(gain, gain, gain, 1f) })
-    }
-    val out = Bitmap.createBitmap(STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT, Bitmap.Config.ARGB_8888)
-    Canvas(out).drawBitmap(soft, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
-    return out
-}
+private fun stageBlur(source: Bitmap): Bitmap =
+    Bitmap.createScaledBitmap(source, STAGE_BLUR_WIDTH, STAGE_BLUR_HEIGHT, true).tonedBlur(
+        radius = STAGE_BLUR_RADIUS, saturation = STAGE_SATURATION,
+        targetLuminance = STAGE_LUMINANCE, minGain = STAGE_MIN_GAIN, maxGain = STAGE_MAX_GAIN,
+    )
 
 private const val STAGE_BLUR_RADIUS = 9
 private const val STAGE_SATURATION = 1.35f

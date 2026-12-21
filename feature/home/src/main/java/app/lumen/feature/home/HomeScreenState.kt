@@ -74,6 +74,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     val motionPressure = MotionPressure()
     val liveFrost = LiveFrost(
         compactAt = motionPressure::onDraw,
+        overStage = { motion.position.floatValue == 0f && scroll.value == 0f },
         dockMoving = { motion.running || (scroll.state.isScrollInProgress && scroll.value > 0f) },
     )
 

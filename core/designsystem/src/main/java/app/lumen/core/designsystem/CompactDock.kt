@@ -20,15 +20,17 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * On TVs missing refreshes, blend the already blurred stage at sample
- * resolution. One texture upload replaces an offscreen render pass and
+ * When scrolling, crop the already blurred stage at sample resolution.
+ * One texture upload replaces an offscreen render pass and
  * its GPU fence. The sharp rim is still drawn at the panel resolution.
  * Only opaque software stage images can enter this path.
  */
 internal class CompactDock(val size: IntSize) {
     private fun bitmap() = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
 
-    private val frames = arrayOfNulls<ImageBitmap>(3).apply { this[0] = bitmap().asImageBitmap() }
+    // Construction runs on the worker. Include every rotation slot so
+    // the second and third frames of a scroll don't allocate on the UI thread.
+    private val frames = Array(3) { bitmap().asImageBitmap() }
     private var next = 0
     private val canvas = Canvas()
     private val bounds = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
@@ -59,43 +61,40 @@ internal class CompactDock(val size: IntSize) {
         paint.shader = null
     }
 
-    private val replace = PorterDuffXfermode(PorterDuff.Mode.SRC)
-    private val outgoing = bitmap()
-    private var cachedImage: ImageBitmap? = null
-    private val cachedBounds = RectF()
-    private var cachedRx = 0f
-    private var cachedRy = 0f
+    // A stationary dock sits directly over the same opaque blend it would
+    // sample. Only the lighting is missing. Mask it once on the worker.
+    fun lightingOverlay(dock: Size, radius: Float): ImageBitmap {
+        val overlay = bitmap()
+        canvas.setBitmap(overlay)
+        canvas.drawRoundRect(bounds, radius * size.width / dock.width, radius * size.height / dock.height, paint)
+        paint.xfermode = inside
+        canvas.drawBitmap(lighting, 0f, 0f, paint)
+        paint.xfermode = null
+        canvas.setBitmap(null)
+        overlay.prepareToDraw()
+        return overlay.asImageBitmap()
+    }
 
     fun frame(
         current: ImageBitmap, previous: ImageBitmap?, fade: Float, origin: Offset,
         window: IntSize, dock: Size, radius: Float,
     ): ImageBitmap {
         // Rotate, as for the stage blend. Never mutate the last submitted frame.
-        val image = frames[next] ?: bitmap().asImageBitmap().also { frames[next] = it }
+        val image = frames[next]
         next = (next + 1) % frames.size
         val sx = bounds.width() / dock.width
         val sy = bounds.height() / dock.height
         destination.set(-origin.x * sx, -origin.y * sy, (window.width - origin.x) * sx, (window.height - origin.y) * sy)
         val rx = radius * sx
         val ry = radius * sy
-        val output = image.asAndroidBitmap()
-        paint.color = Color.WHITE
-        if (previous == null) {
-            drawBase(output, current, rx, ry)
-        } else {
-            // Only the incoming weight changes during a stationary fade.
-            // Rebuild if a vertical move or dock resize changes the crop.
-            if (cachedImage !== previous || cachedBounds != destination || rx != cachedRx || ry != cachedRy) {
-                drawBase(outgoing, previous, rx, ry)
-                cachedImage = previous
-                cachedBounds.set(destination)
-                cachedRx = rx
-                cachedRy = ry
-            }
-            canvas.setBitmap(output)
-            // Replace even transparent corners when reusing a rotated frame.
-            paint.xfermode = replace
-            canvas.drawBitmap(outgoing, 0f, 0f, paint)
+        // A moving crop changes every frame. Draw straight into the
+        // rotating output instead of caching and copying the outgoing crop.
+        canvas.setBitmap(image.asAndroidBitmap())
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        canvas.drawRoundRect(bounds, rx, ry, paint)
+        paint.xfermode = inside
+        canvas.drawBitmap((previous ?: current).asAndroidBitmap(), null, destination, paint)
+        if (previous != null) {
             paint.xfermode = atop
             paint.alpha = (fade * 255).roundToInt().coerceIn(0, 255)
             canvas.drawBitmap(current.asAndroidBitmap(), null, destination, paint)
@@ -106,13 +105,5 @@ internal class CompactDock(val size: IntSize) {
         paint.xfermode = null
         canvas.setBitmap(null)
         return image
-    }
-
-    private fun drawBase(target: Bitmap, image: ImageBitmap, rx: Float, ry: Float) {
-        canvas.setBitmap(target)
-        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        canvas.drawRoundRect(bounds, rx, ry, paint)
-        paint.xfermode = inside
-        canvas.drawBitmap(image.asAndroidBitmap(), null, destination, paint)
     }
 }
