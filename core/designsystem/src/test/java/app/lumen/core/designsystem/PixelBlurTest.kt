@@ -19,6 +19,17 @@ class PixelBlurTest {
         }
     }
 
+    @Test fun packedChannelsStayIndependentAtTheLargestWindow() {
+        val mixed = intArrayOf(-1, 0xff00ff00.toInt(), 0xffff00ff.toInt(), 0xff0000ff.toInt(), -1, -1)
+        for (radius in listOf(9, 128, 129)) {
+            for (source in listOf(mixed, IntArray(6) { -1 })) {
+                val actual = source.clone()
+                blurPixels(actual, 3, 2, radius)
+                assertArrayEquals(reference(source, 3, 2, radius), actual)
+            }
+        }
+    }
+
     @Test fun transparentColorDoesNotBleed() {
         val pixels = intArrayOf(0x00ff0000, 0xff0000ff.toInt(), 0x00ff0000)
         blurPixels(pixels, 3, 1, 1)

@@ -68,18 +68,45 @@ fun Bitmap.frosted(): Bitmap =
  * baked in rather than drawn over it, sparing the GPU a full-screen pass. Blocking.
  */
 fun Bitmap.backgroundFrosted(): Bitmap {
-    val soft = Bitmap.createScaledBitmap(this, BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT, true).blurred(BACKGROUND_FROST_RADIUS)
-    val out = Bitmap.createBitmap(BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT, Bitmap.Config.ARGB_8888)
-    // Bright art is held down further, so white art doesn't leave a grey that white tiles get lost on.
-    val pixels = IntArray(BACKGROUND_FROST_WIDTH * BACKGROUND_FROST_HEIGHT).also { soft.getPixels(it, 0, BACKGROUND_FROST_WIDTH, 0, 0, BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT) }
-    val luminance = pixels.sumOf { (0.2126 * (it shr 16 and 0xFF) + 0.7152 * (it shr 8 and 0xFF) + 0.0722 * (it and 0xFF)) / 255.0 } / pixels.size
-    val brightness = minOf(BACKGROUND_FROST_BRIGHTNESS, BACKGROUND_FROST_MAX_LUMINANCE / luminance.toFloat().coerceAtLeast(0.01f))
-    val matrix = ColorMatrix().apply {
-        setSaturation(BACKGROUND_FROST_SATURATION)
-        postConcat(ColorMatrix().apply { setScale(brightness, brightness, brightness, 1f) })
-    }
-    Canvas(out).drawBitmap(soft, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
+    val out = Bitmap.createScaledBitmap(this, BACKGROUND_FROST_WIDTH, BACKGROUND_FROST_HEIGHT, true)
+        .tonedBlur(
+            radius = BACKGROUND_FROST_RADIUS, saturation = BACKGROUND_FROST_SATURATION,
+            targetLuminance = BACKGROUND_FROST_MAX_LUMINANCE, minGain = 0f, maxGain = BACKGROUND_FROST_BRIGHTNESS,
+        )
     if (!hasAlpha()) out.setHasAlpha(false)
+    return out
+}
+
+/**
+ * Shared by the stage and its darker grid backdrop. Compute brightness from
+ * the blur buffer while it is still available, avoiding a second pixel array
+ * and bitmap readback. Only translucent images require Android's round trip
+ * through premultiplied pixels to match the colors seen by the filter.
+ */
+fun Bitmap.tonedBlur(radius: Int, saturation: Float, targetLuminance: Float, minGain: Float, maxGain: Float): Bitmap {
+    val w = width
+    val h = height
+    val pixels = IntArray(w * h)
+    getPixels(pixels, 0, w, 0, 0, w, h)
+    val opaque = blurPixels(pixels, w, h, radius)
+    val soft = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    if (!opaque) soft.getPixels(pixels, 0, w, 0, 0, w, h)
+    var red = 0L
+    var green = 0L
+    var blue = 0L
+    for (c in pixels) {
+        red += c ushr 16 and 255
+        green += c ushr 8 and 255
+        blue += c and 255
+    }
+    val luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / (255.0 * pixels.size)
+    val gain = (targetLuminance / luminance.toFloat().coerceAtLeast(0.01f)).coerceIn(minGain, maxGain)
+    val matrix = ColorMatrix().apply {
+        setSaturation(saturation)
+        postConcat(ColorMatrix().apply { setScale(gain, gain, gain, 1f) })
+    }
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    Canvas(out).drawBitmap(soft, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
     return out
 }
 
