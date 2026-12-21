@@ -68,8 +68,9 @@ in FPS or input latency.
 
 ### Reproduce the comparison
 
-Use a checkout with the baseline commit in its history and the normal Android
-build prerequisites. Run separately from the other builds.
+For this historical comparison use the test harness at `90239bf` with
+`a8813a2` in its history and the normal Android build prerequisites.
+Run separately from other builds.
 
 ```sh
 ./gradlew -I tools/render_bench.gradle :core:designsystem:testDebugUnitTest --tests '*RenderBench'
@@ -178,3 +179,144 @@ its release or measure remote-to-display latency.
 
 There is no consistent end-to-end speedup on this emulator. Use the physical
 test protocol above before drawing conclusions about Chromecast performance.
+
+## Rendering changes since `perf/frame-pacing` (`90239bf`)
+
+The following tests compare `90239bf` with the rendering changes in
+`5f3687c` and `57fee8a`, using the harness in `59c1592`.
+
+The baseline already caches the outgoing dock crop and its lighting.
+The new version reuses the blend visible behind the dock. During an opaque
+horizontal fade it submits one transparent lighting texture and a sharp rim.
+The dock observes the fade boundaries while the stage tracks frame pressure.
+This skips repeated blending, cropping and uploading of the dock image.
+At rest the original refracting shader returns. Scrolling over the darker
+grid still needs a separate sample. A moving crop now goes straight into
+the next output buffer.
+
+All three moving buffers per size are now allocated on the worker. At
+480 × 54 and 320 × 36, total dock pixel storage after preparation goes from
+439 KiB to 686 KiB, including the new overlay. Peak storage falls from
+731 KiB to 686 KiB once both sizes have been used. These figures exclude GPU
+copies. The dock no longer holds the two outgoing source images.
+
+Focus updates change the tile highlight layer's opacity. This costs one
+extra layer per tile and avoids re-recording gradients on every spring tick.
+Adjacent grid tiles use direct left/right focus targets within a row.
+The backdrop observes focus outside composition. No timing constants, tile
+sizes, repeat thresholds or performance mode defaults changed.
+
+### CPU comparison
+
+Run three times with the baseline in the local Git history. The render
+tests are opt-in and do not ship in the APK.
+
+```sh
+./gradlew --max-workers=3 -I tools/render_bench.gradle -PrenderBase=90239bf \
+  :core:designsystem:testDebugUnitTest --tests '*RenderBench' --tests '*PixelBlurTest'
+```
+
+Median of three run medians in elapsed milliseconds per operation on a
+Linux x86-64 host with JDK 17 and Robolectric native graphics on Android 14.
+Each run shuffles the two versions within each batch. Five warm-up batches
+precede 15 timed batches. The measurements include host scheduling noise.
+They do not measure emulator FPS or Chromecast hardware.
+
+| Operation | Before | After | Change |
+|---|---:|---:|---:|
+| Opaque stage blur, 160 × 90 | 0.5370 | 0.3584 | −33.3% |
+| Opaque grid blur, 96 × 54 | 0.1705 | 0.1317 | −22.7% |
+| Opaque window blur, 192 × 108 | 0.7192 | 0.5533 | −23.1% |
+| Grid backdrop including scaling and color correction, opaque | 1.0483 | 0.9298 | −11.3% |
+| Grid backdrop, translucent | 0.9989 | 0.9993 | +0.0% |
+| Horizontal dock fade including 1840 × 208 blit | 1.2592 | 0.8483 | −32.6% |
+| 480 × 54 move | 0.0854 | 0.0872 | +2.2% |
+| 480 × 54 simultaneous move and fade | 0.1861 | 0.1606 | −13.7% |
+| 480 × 54 prepared first draw | 0.7105 | 0.4439 | −37.5% |
+| 480 × 54 construction and first draw | 1.2279 | 1.0104 | −17.7% |
+| 320 × 36 move | 0.0377 | 0.0388 | +3.0% |
+| 320 × 36 simultaneous move and fade | 0.0739 | 0.0704 | −4.7% |
+| 320 × 36 prepared first draw | 0.2887 | 0.1798 | −37.7% |
+| 320 × 36 construction and first draw | 0.2836 | 0.4738 | +67.1% |
+
+The horizontal test compares 24 full-size composites on blurred backgrounds.
+The largest channel difference was 3/255. Timings exclude the common stage
+draw, worker preparation and rim, and include the full-size software bitmap
+draw for both versions. Previous timings that only measured the small crop
+are not comparable. The other dock rows measure the moving lens alone.
+All movement and overlap pixels matched. Both implementations now construct
+the lens outside the timed batch for the prepared case. Construction timings
+varied, especially at 320 × 36 (−21%, +67%, −4% in individual runs).
+Pure vertical sampling was slightly slower in these runs.
+
+The opaque blur sums red and blue in separate 16-bit lanes. Translucent
+pixels retain premultiplication and larger windows use the original loop.
+The reference convolution covers the maximum packed radius and the first
+larger radius. Stage and grid color correction now reuse the blur array,
+avoiding 76.5 KiB of array allocations per pair. All tested blur pixels and
+the 16 opaque/translucent grid outputs matched exactly.
+
+### Android TV comparison against `90239bf`
+
+Android TV 14, x86, 1280 × 720, 60 Hz. Both R8 releases used speed
+compilation on one software emulator with SwiftShader and no KVM. The
+emulator kept its data and the same seven test apps. TV listings were
+off for both runs. TV recommendations, Google search, Play Store and
+Play services were disabled on this disposable emulator.
+
+Start on the first dock tile. Warm the first three dock tiles, enter
+the grid, move right, move left and press Back. With the new timing
+script, run the following against each installed release, giving
+each a separate output file.
+
+```sh
+python3 tools/measure_dock.py emulator-5554 --rapid --runs 5 --json timings.json
+```
+
+The two comparisons ran in opposite orders. The first started with the
+baseline. The optimized build stayed installed between sets. The baseline
+was reinstalled and warmed again before its second set. Each five-pass
+set started with one additional unmeasured warm-up burst. Each pass
+sends Right, Right, Left, Left three times in a single command and
+allows three seconds for settling. Pooled FPS uses every presentation
+interval within each pass, including long gaps. A clock refresh or
+other late redraw can add a gap after input stops. Android's HWUI
+counters and SurfaceFlinger presentations are separate measurements.
+
+| Rapid horizontal navigation | Before | After |
+|---|---:|---:|
+| First set FPS | 4.852 | 6.889 |
+| Second set FPS | 7.289 | 7.104 |
+| First set p95 gap, ms | 381.9 | 273.1 |
+| Second set p95 gap, ms | 283.2 | 261.7 |
+| Measured passes | 10 | 10 |
+| Presentation intervals | 334 | 315 |
+| Pooled FPS | 5.784 | 6.994 |
+| Median pass FPS | 5.739 | 7.016 |
+| Median presentation gap, ms | 145.7 | 126.2 |
+| p95 presentation gap, ms | 335.0 | 271.8 |
+| Worst gap, ms | 2,878.0 | 1,800.3 |
+| Median HWUI completion, ms | 269.8 | 213.5 |
+| p95 HWUI completion, ms | 573.5 | 436.0 |
+| Android janky frames | 327/327 | 313/313 |
+
+The pooled rate improved by 20.9%, but the second set favored the
+baseline by 0.19 FPS. The large change in the baseline itself makes
+an FPS gain inconclusive. The p95 presentation gap and median HWUI
+completion time fell in both sets. Android marked every app frame
+late. Median completion took longer than the 145 ms dock fade on
+both builds, so the emulator can skip intermediate animation frames.
+Physical Chromecast FPS and remote latency remain unmeasured.
+
+The five settled views were the first and second dock tiles, the first
+and second grid tiles and the return to the dock. All RGB pixels outside
+the clock and its shadow matched in every pair. The final screenshots
+after the rapid runs also matched outside that area. The comparison used
+the upper-right 200 × 110 pixels as the status area.
+
+Two extra checks on the optimized build ran outside the timed samples.
+In the five-tile grid row, four Right taps reached Settings and four Left
+taps restored the first tile. With TV listings enabled and six programs
+from the test provider, Down and Up from the second Continue Watching
+program restored the same program and progress display pixel for pixel.
+Back restored the first dock tile.
