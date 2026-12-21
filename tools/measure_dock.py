@@ -4,10 +4,12 @@ Start on the first dock tile with at least three apps. Do not touch the remote
 until the last pass finishes. This resets only Atrium's graphics counters.
 """
 import argparse
+import json
 import re
 import shlex
 import statistics
 import time
+from pathlib import Path
 
 from measure_vertical import APP, LAYER, report, shell
 from tv_navigation import frame_times
@@ -67,12 +69,25 @@ def measure(serial, rapid=False):
     return display_gaps(start, latency), jank, count, frames
 
 
+def pass_record(gaps, missed, count, frames):
+    # Preserve separate runs. Long stalls belong in pooled FPS, while the
+    # median pass rate describes how repeatable the result was.
+    return {
+        "fps": 1000 / statistics.mean(gaps),
+        "presentation_gaps_ms": gaps,
+        "janky_frames": missed,
+        "rendered_frames": count,
+        "hwui_ms": frames,
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial", help="Device identifier from adb devices")
     parser.add_argument("--runs", type=int, default=4)
     parser.add_argument("--rapid", action="store_true",
                         help="Warm up once, then send twelve taps per pass in a single command")
+    parser.add_argument("--json", type=Path, help="Save per-pass timings without the device identifier")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -84,6 +99,12 @@ if __name__ == "__main__":
         burst(args.serial)
     passes = [measure(args.serial, args.rapid) for _ in range(args.runs)]
     report("Rapid horizontal" if args.rapid else "Horizontal", [gap for gaps, *_ in passes for gap in gaps], period / 1e6)
+    records = [pass_record(*row) for row in passes]
+    if args.json:
+        args.json.write_text(json.dumps({
+            "refresh_ns": period, "rapid": args.rapid, "passes": records,
+        }, indent=2) + "\n")
+    print(f"Median pass {statistics.median(row['fps'] for row in records):.2f} fps")
     missed = sum(row[1] for row in passes)
     total = sum(row[2] for row in passes)
     times = [ms for row in passes for ms in row[3]]

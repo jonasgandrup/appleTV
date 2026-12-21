@@ -3,10 +3,10 @@
 allprojects { project ->
     if (project.path != ':core:designsystem') return
     project.afterEvaluate {
-        def base = project.findProperty('renderBase') ?: 'a8813a25efc55850ac810d75d40edefeaddcb6b4'
+        def base = project.findProperty('renderBase') ?: '90239bf60fb542c188d149583ea19f8f90675483'
         def generated = project.layout.buildDirectory.dir('renderBaseline/src').get().asFile
         generated.mkdirs()
-        ['CompactDock', 'PixelBlur'].each { name ->
+        ['CompactDock', 'PixelBlur', 'Frost'].each { name ->
             def path = "core/designsystem/src/main/java/app/lumen/core/designsystem/${name}.kt"
             def source = project.providers.exec {
                 workingDir project.rootDir
@@ -14,7 +14,12 @@ allprojects { project ->
             }.standardOutput.asText.get()
             new File(generated, "Baseline${name}.kt").text = source
                 .replace('class CompactDock(', 'class BaselineDock(')
-                .replace('fun blurPixels(', 'fun baselineBlur(')
+                .replace('blurPixels(', 'baselineBlur(')
+                .replace('rememberFrostedWindow(', 'baselineFrostedWindow(')
+                .replace('.frosted(', '.baselineFrosted(')
+                .replace('.backgroundFrosted(', '.baselineBackgroundFrosted(')
+                .replace('.blurred(', '.baselineBlurred(')
+                .replace('.tonedBlur(', '.baselineTonedBlur(')
         }
         project.android.sourceSets.test.java.srcDirs(generated, project.rootProject.file('tools/render'))
         project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')

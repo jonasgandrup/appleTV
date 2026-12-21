@@ -158,6 +158,13 @@ class SettingsNavigationTest(unittest.TestCase):
 
 
 class DockTimingTest(unittest.TestCase):
+    def test_pass_rate_includes_stalls_and_uses_presentations_only(self):
+        from measure_dock import pass_record
+        record = pass_record([20, 20, 20, 20, 420], 2, 6, [9] * 6)
+        self.assertEqual(10.0, record["fps"])
+        self.assertEqual(420, record["presentation_gaps_ms"][-1])
+        self.assertEqual([9] * 6, record["hwui_ms"])
+
     def test_rapid_pass_uses_one_balanced_burst_and_separate_frame_history(self):
         from unittest.mock import patch
         import measure_dock as dock
