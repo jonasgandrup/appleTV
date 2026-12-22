@@ -7,6 +7,7 @@ from pathlib import Path
 import statistics
 import subprocess
 import time
+import traceback
 import xml.etree.ElementTree as ET
 
 from tv_fixtures import PREFIX, install_tiles
@@ -326,14 +327,19 @@ def fully_drawn_ms(log, marker):
 
 
 def poster_times(log, marker):
-    """When the launcher opened its first and last poster, in ms after launch. Costs the launch nothing."""
+    """When Continue Watching had opened all its posters, in ms after launch. Costs the launch nothing.
+
+    Posters 4 to 6 are only in that row. A neighboring app's preview, which is meant to
+    come later, reads the first three again.
+    """
     _, found, window = log.rpartition(marker)
     if not found:
         return None
     started = re.findall(r"^\s*(\d+\.\d+)", log[:log.rindex(marker)], re.M)[-1]
-    times = [round((float(t) - float(started)) * 1000)
-             for t in re.findall(r"^\s*(\d+\.\d+).*Poster read", window, re.M)]
-    return [min(times), max(times), len(times)] if times else None
+    opened = {}
+    for when, poster in re.findall(r"^\s*(\d+\.\d+).*Poster read (\d+)", window, re.M):
+        opened.setdefault(int(poster), round((float(when) - float(started)) * 1000))
+    return max(opened[i] for i in (4, 5, 6)) if {4, 5, 6} <= opened.keys() else None
 
 
 def require_emulator():
@@ -464,7 +470,7 @@ def measure_catalog(out, trials=5):
     log = ""
     for _ in range(trials):
         # The store is written two seconds after a scan. The second launch reads it.
-        shell(f"pm clear --cache-only {APP}; am start -W -n {APP}/.MainActivity; sleep 5; "
+        shell(f"pm clear {APP}; pm grant {APP} {LISTINGS}; am start -W -n {APP}/.MainActivity; sleep 5; "
               f"am force-stop {APP}; am start -W -n {APP}/.MainActivity; sleep 3; am force-stop {APP}")
         log = shell("logcat -d -s AppRepository:I").rpartition(marker)[2]
         if "tiles in" not in log:
@@ -474,6 +480,41 @@ def measure_catalog(out, trials=5):
     restored = [int(m) for m in re.findall(r"Restored \d+ tiles in (\d+) ms", log)]
     (out / "catalog.json").write_text(json.dumps({"drew": drew, "restored": restored}))
     print(f"Catalog on {out.name}: drew {drew} ms, restored {restored} ms")
+
+
+def measure_boots(out, trials=3):
+    """Launch once after each real restart, when nothing Atrium needs is in memory yet."""
+    require_emulator()
+    # A restart empties the crash log.
+    (out / "crashes.txt").write_text(shell("logcat -b crash -d"))
+    results = []
+    for trial in range(1, trials + 1):
+        boot = shell("cat /proc/sys/kernel/random/boot_id")
+        adb("reboot")
+        for _ in range(90):
+            time.sleep(2)
+            try:
+                if (shell("cat /proc/sys/kernel/random/boot_id") != boot
+                        and shell("getprop sys.boot_completed") == "1"):
+                    break
+            except subprocess.SubprocessError:
+                pass  # adb is away until the restart gets far enough.
+        else:
+            raise RuntimeError("The emulator did not finish starting")
+        time.sleep(20)
+        # Android may already have started Atrium. That launch would not be a cold one.
+        running = shell(f"pidof {APP} || true")
+        marker = f"boot-{out.name}-{trial}"
+        shell(f"am force-stop {APP}; log -t AtriumStartup {marker}")
+        result = shell(f"am start -W -n {APP}/.MainActivity")
+        time.sleep(5)
+        log = shell("logcat -d -v epoch -s AtriumStartup:I ActivityTaskManager:I ActivityManager:I "
+                    "AtriumFixture:I AppRepository:I")
+        (out / f"boot-{trial}.txt").write_text(result + "\n" + log)
+        results.append({"first_display": cold_start_ms(result), "fully_drawn": fully_drawn_ms(log, marker),
+                        "continue_watching": poster_times(log, marker), "was_running": bool(running)})
+        print(f"Boot {trial} on {out.name}: {results[-1]}")
+    (out / "boots.json").write_text(json.dumps(results))
 
 
 def benchmark(label, apk):
@@ -562,9 +603,11 @@ def benchmark(label, apk):
             test_removal(out)
             test_profiler(out)
         test_hold(out)
+        measure_boots(out)
     finally:
         (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
-        (out / "crashes.txt").write_text(shell("logcat -b crash -d"))
+        with (out / "crashes.txt").open("a") as crashes:
+            crashes.write(shell("logcat -b crash -d"))
         if "GITHUB_STEP_SUMMARY" in os.environ:
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
                 summary.write((out / "summary.md").read_text())
@@ -701,6 +744,8 @@ def main():
         except Exception as error:
             # Collect the other builds even if a functional check failed.
             print(f"{build[0]} failed: {error}")
+            where = " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_tb(error.__traceback__)))
+            print(f"::error title={build[0]} failed::{repr(error)[:900]} at {where}")
             failures.append(error)
     if failures:
         raise failures[0]

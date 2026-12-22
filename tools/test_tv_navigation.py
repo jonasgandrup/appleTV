@@ -65,9 +65,14 @@ class PosterTimesTest(unittest.TestCase):
  100.500  2  2 I AtriumFixture: Poster read 1
  200.000  3  3 I AtriumStartup: launch-x-2
  200.750  4  4 I AtriumFixture: Poster read 1
+ 200.800  4  4 I AtriumFixture: Poster read 4
+ 200.810  4  4 I AtriumFixture: Poster read 6
+ 200.900  4  4 I AtriumFixture: Poster read 5
  201.900  4  4 I AtriumFixture: Poster read 2
+ 202.900  4  4 I AtriumFixture: Poster read 5
 """
-        self.assertEqual([750, 1900, 2], poster_times(log, "launch-x-2"))
+        self.assertEqual(900, poster_times(log, "launch-x-2"))
+        self.assertIsNone(poster_times(log.replace("read 6", "read 3"), "launch-x-2"))
         self.assertIsNone(poster_times(log, "launch-x-3"))
 
 
