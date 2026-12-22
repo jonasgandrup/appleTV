@@ -76,7 +76,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -131,7 +130,6 @@ private val BadgeRim = Color(0x24FFFFFF)
 
 /** Quick going down, so even a short click shows; focus's own spring brings it back up. */
 private val PressSpec = tween<Float>(70, easing = FastOutSlowInEasing)
-private val TileFocusSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 1350f, visibilityThreshold = 0.025f)
 private val FocusSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 480f)
 
 /**
@@ -179,7 +177,6 @@ fun AppTile(
     /** A custom caption can follow the same spring as the tile without another animation. */
     caption: (@Composable (State<Float>) -> Unit)? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     // Most tiles never hit a navigation boundary or enter edit mode. Create
     // these animations on demand, and read their values only in draw/layer code.
@@ -202,7 +199,8 @@ fun AppTile(
     }
     // Start focus motion in the input callback. The layer can draw it in
     // this frame, without first recomposing the tile or changing its painter.
-    val focus = remember { Animatable(0f) }
+    val clock = LocalTileFocusClock.current ?: remember(scope) { TileFocusClock(scope) }
+    val focus = remember { TileFocus() }
     // Most tiles are never pressed. Avoid starting an animation collector
     // per tile during launch. Keep the same spring through interrupted presses.
     var press by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
@@ -225,13 +223,8 @@ fun AppTile(
             modifier = tileModifier
                 .size(width, height)
                 .onFocusChanged {
-                    if (focused == it.isFocused) return@onFocusChanged
-                    focused = it.isFocused
                     val gained = it.isFocused
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        if (gained && focus.value == 0f) focus.snapTo(0.14f)
-                        focus.animateTo(if (gained) 1f else 0f, TileFocusSpring)
-                    }
+                    if (!clock.change(focus, gained)) return@onFocusChanged
                     if (gained) {
                         onFocused()
                     } else {
@@ -252,11 +245,12 @@ fun AppTile(
                         Key.DirectionDown -> Offset(0f, 0.6f)
                         else -> return@onPreviewKeyEvent false
                     }
-                    // Nudge only if focus stayed here because it had nowhere to go.
+                    // Don't nudge if focus left and returned between frames.
+                    val token = focus.generation
                     scope.launch {
-                        if (!focused) return@launch
+                        if (!focus.stillFocused(token)) return@launch
                         withFrameNanos { }
-                        if (!focused) return@launch
+                        if (!focus.stillFocused(token)) return@launch
                         val motion = nudge ?: Animatable(Offset.Zero, Offset.VectorConverter).also { nudge = it }
                         motion.animateTo(delta, tween(90))
                         motion.animateTo(Offset.Zero, NudgeReturn)
@@ -265,8 +259,9 @@ fun AppTile(
                 }
                 .tvClickable(onLongClick = onLongClick, onPressedChange = { pressed = it }, onClick = onClick)
                 .graphicsLayer {
-                    val focusAlpha = focus.value.coerceIn(0f, 1f)
-                    val scale = (1f + (focusScale - 1f) * focus.value) * (press?.value ?: 1f)
+                    val progress = focus.progress.floatValue
+                    val focusAlpha = progress.coerceIn(0f, 1f)
+                    val scale = (1f + (focusScale - 1f) * progress) * (press?.value ?: 1f)
                     scaleX = scale
                     scaleY = scale
                     val shift = nudge?.value ?: Offset.Zero
@@ -322,7 +317,7 @@ fun AppTile(
             Spacer(
                 Modifier.matchParentSize()
                     .graphicsLayer {
-                        alpha = focus.value.coerceIn(0f, 1f)
+                        alpha = focus.progress.floatValue.coerceIn(0f, 1f)
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
                     .drawWithCache {
@@ -345,14 +340,14 @@ fun AppTile(
             )
         }
         if (caption != null) {
-            caption(focus.asState())
+            caption(focus.progress)
         } else if (showLabel) {
             Spacer(Modifier.height(11.dp))
             LumenText(
                 text = label,
                 style = LumenType.Caption,
                 modifier = Modifier.graphicsLayer {
-                    alpha = focus.value.coerceIn(0f, 1f)
+                    alpha = focus.progress.floatValue.coerceIn(0f, 1f)
                     // Faded in place: a layer of its own would cost an offscreen pass on every frame of the fade.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 },

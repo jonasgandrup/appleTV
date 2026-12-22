@@ -38,6 +38,7 @@ import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.designsystem.LumenText
 import app.lumen.core.designsystem.LumenType
 import app.lumen.core.designsystem.liquidGlass
+import app.lumen.core.designsystem.provideTileFocusClock
 import app.lumen.core.designsystem.rememberFrostedWallpaper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -167,6 +168,7 @@ fun HomeScreen(
     CompositionLocalProvider(
         LocalGlassBackdrop provides rememberFrostedWallpaper(state.settings.wallpaper),
         LocalLiveFrost provides ui.liveFrost,
+        provideTileFocusClock(),
     ) {
         BoxWithConstraints(
             Modifier
