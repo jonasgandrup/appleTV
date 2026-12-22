@@ -320,3 +320,95 @@ taps restored the first tile. With TV listings enabled and six programs
 from the test provider, Down and Up from the second Continue Watching
 program restored the same program and progress display pixel for pixel.
 Back restored the first dock tile.
+
+## Second rendering pass against `7dca6cd`
+
+The second pass (`f9d3dcf`, `bd2005c`, tests in `ac398ef`) keeps the
+same poster sizes, glass shape, focus motion and animation timings.
+
+- For opaque images that cover the entire dock, drawing the new crop
+  preserves the previous rounded alpha mask. Each of the three rotating
+  buffers tracks its own radii. A clipped crop or a changed radius
+  forces a clean redraw. This adds no new bitmap.
+- Opaque blur reads consecutive rows. Both passes transpose on write,
+  so the second restores the original orientation without an extra copy.
+- Continue Watching skips its unused 192 × 108 ARGB backdrop images.
+  This removes 81 KiB of pixel storage per distinct poster, or 486 KiB
+  for six and 972 KiB for twelve. Top Shelf still prepares its glows.
+- Poster selection reads each candidate header once. An opaque sRGB
+  ARGB decode at the correct size can skip a redundant bitmap draw.
+  The reader fills bounded chunks directly and retains the 3 MiB cap.
+
+### Paired software tests
+
+Run three times with the emulator off. The baseline must be available
+in local Git history. Use the same JDK and host for both versions.
+
+```sh
+./gradlew --no-parallel --max-workers=2 -I tools/render_bench.gradle -PrenderBase=7dca6cd \
+  :core:designsystem:testDebugUnitTest --tests '*RenderBench.glass' \
+  --tests '*RenderBench.movingMask*' --tests '*RenderBench.artwork' \
+  --tests '*PixelBlurTest' :core:apps:testDebugUnitTest --tests '*ArtworkBench'
+```
+
+Elapsed **microseconds** per operation, median of three run medians.
+Each trial shuffles the two versions and uses five warm-up batches and
+15 timed batches. The reads start from an in-memory stream and exclude
+network and decode. The glass tests isolate the moving lens. The
+changing-radius case alternates the radius every frame to invalidate
+the mask. The prepared case excludes construction. The cold case
+includes it. These tests run on Linux x86-64, JDK 17, Android 14 native
+graphics under Robolectric.
+
+| Operation | Round 1 | Round 2 | Change |
+|---|---:|---:|---:|
+| Read 48 KiB | 21.66 | 15.64 | -27.8% |
+| Read 256 KiB | 67.12 | 47.68 | -29.0% |
+| Read 3072 KiB | 1603.36 | 965.96 | -39.8% |
+| Blur 160 × 90 | 355.62 | 357.05 | +0.4% |
+| Blur 96 × 54 | 135.89 | 124.86 | -8.1% |
+| Blur 192 × 108 | 605.67 | 504.68 | -16.7% |
+| Dock 480 × 54 move | 89.55 | 76.37 | -14.7% |
+| Dock 480 × 54 move + fade | 162.91 | 146.97 | -9.8% |
+| Dock 480 × 54 changing radius | 154.41 | 153.77 | -0.4% |
+| Dock 480 × 54 prepared | 215.18 | 209.28 | -2.7% |
+| Dock 480 × 54 cold | 1117.74 | 1105.55 | -1.1% |
+| Dock 320 × 36 move | 40.08 | 34.98 | -12.7% |
+| Dock 320 × 36 move + fade | 74.96 | 67.00 | -10.6% |
+| Dock 320 × 36 changing radius | 69.58 | 68.36 | -1.8% |
+| Dock 320 × 36 prepared | 178.92 | 182.26 | +1.9% |
+| Dock 320 × 36 cold | 545.60 | 559.61 | +2.6% |
+
+Both dock sizes took less time to move with a fixed radius in all
+three runs, with and without a simultaneous fade. The 160 × 90 blur
+was effectively unchanged. The smaller cold dock was 2.6% slower by
+the median, with mixed individual results. The 3 MiB read varied from
+68% faster to 91% slower. Treat that size as inconclusive.
+
+The stress test compared 192 frames pixel for pixel across both sample
+sizes, including partially clipped frames, changing height, radius and
+fade. The decoder tests compared small and large outputs from five
+fixtures including letterboxed, translucent and subsampled artwork.
+
+### Android TV checks
+
+The updated APK installed in place on the same Android TV 14 emulator
+with six test programs. Android's network service crashed twice in setup.
+The first navigation run lost its focused window and Android closed
+Atrium during system service timeouts. The emulator's remote and Cast
+services were disabled during recovery. On retry, six settled views
+matched the saved first-round captures outside the clock and its shadow
+(upper-right 200 × 110 pixels). Both Continue Watching selections, the
+grid and the restored selection matched over the entire image.
+
+The new vertical smoke test starts on the first dock tile with Continue
+Watching visible. It sends Down, Down, Up, Up three times per pass.
+
+```sh
+python3 tools/measure_dock.py emulator-5554 --rapid-vertical --runs 1 --json vertical.json
+```
+
+After the warm-up and one measured pass, focus returned to the first
+tile. All 24 measured app frames missed their deadlines on software
+emulation. There is no paired FPS result for this round. Physical TV
+performance remains unmeasured.
