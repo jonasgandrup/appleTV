@@ -462,26 +462,6 @@ def measure_content(out, trials=5):
                 print(line, file=summary)
 
 
-def measure_catalog(out, trials=5):
-    """Drawing every tile again against reading them back. Builds without a tile store log nothing."""
-    require_emulator()
-    marker = f"catalog-{out.name}"
-    shell(f"am force-stop {APP}; log -p i -t AppRepository {marker}")
-    log = ""
-    for _ in range(trials):
-        # The store is written two seconds after a scan. The second launch reads it.
-        shell(f"pm clear {APP}; pm grant {APP} {LISTINGS}; am start -W -n {APP}/.MainActivity; sleep 5; "
-              f"am force-stop {APP}; am start -W -n {APP}/.MainActivity; sleep 3; am force-stop {APP}")
-        log = shell("logcat -d -s AppRepository:I").rpartition(marker)[2]
-        if "tiles in" not in log:
-            return
-    (out / "catalog.txt").write_text(log)
-    drew = [int(m[2]) for m in re.finditer(r"Drew (\d+) of \d+ tiles in (\d+) ms", log) if int(m[1]) > 1]
-    restored = [int(m) for m in re.findall(r"Restored \d+ tiles in (\d+) ms", log)]
-    (out / "catalog.json").write_text(json.dumps({"drew": drew, "restored": restored}))
-    print(f"Catalog on {out.name}: drew {drew} ms, restored {restored} ms")
-
-
 def timed_launch(name, wait):
     """Launch from a stopped process. Returns what it logged and how long each stage took."""
     shell(f"am force-stop {APP}; sleep 1")
@@ -548,11 +528,15 @@ def measure_boots(out, trials=5):
         time.sleep(20)
         # Android may already have started Atrium. That launch would not be a cold one.
         running = shell(f"pidof {APP} || true")
+        # The restart can come before Android has saved the grant above.
+        shell(f"pm grant {APP} {LISTINGS}")
         log, times = timed_launch(f"boot-{out.name}-{trial}", 5)
         (out / f"boot-{trial}.txt").write_text(log)
         results.append({**times, "was_running": bool(running)})
         print(f"Boot {trial} on {out.name}: {results[-1]}")
     (out / "boots.json").write_text(json.dumps(results))
+    if not any(r["fully_drawn"] for r in results):
+        raise RuntimeError(f"No launch after a restart was timed: {log[:300]}")
 
 
 def benchmark(label, apk):
@@ -614,7 +598,6 @@ def benchmark(label, apk):
         shell(f"pm grant {APP} {LISTINGS}")
         measure_launches(out)
         measure_content(out)
-        measure_catalog(out)
         measure_slow(out)
         shell(f"am start -W -n {APP}/.MainActivity")
         time.sleep(5)
