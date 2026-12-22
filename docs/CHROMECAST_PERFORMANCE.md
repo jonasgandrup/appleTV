@@ -625,3 +625,138 @@ without a clock matched across the entire screen.
 
 This is a functional check. There was no
 paired FPS measurement or physical TV test in this round.
+
+## Round 5 · Reusing vertical backdrop frames
+
+Compare the Round 4 release at `afbc4ff` with `d0057e5`. As the dock
+moves, the background transitions between two small, opaque images.
+Each intermediate blend originally rewrote a rotating bitmap. A later
+trip through the same transition often uses the same eight-bit paint
+alpha, even when the exact floating-point position differs.
+
+The new path remembers up to 24 blends for **one** stage and frosted
+background pair. A match returns the original bitmap without changing
+its Android generation ID, so Android can reuse a resident texture.
+A change to either input invalidates all keys. Slot ages survive
+invalidation to protect the two most recent submissions. On a longer
+transition, the three existing scratch buffers draw overflow frames
+without evicting earlier ones. This prevents a 120 Hz sweep from
+continually replacing frames just before they repeat.
+
+The cache adds 1,382,400 bytes (1.32 MiB) of bitmap pixels plus object
+overhead and possible GPU copies. A worker prepares it on entering
+the lower rows with a frosted background. The first draw never waits
+for it. Home drops the buffers on stop. Only the normal, opaque
+vertical blend uses these entries. Horizontal fades, simultaneous
+three-image blends, photo overlays and the adaptive mesh keep their
+previous paths. No change to layout, blur radius, color, focus scale,
+spring, easing, duration or resolution thresholds. The release ART
+profile also names the tile clock, backdrop cache, mesh, motion
+pressure and moving dock classes. The emulator test uses the verify
+compiler filter and does not isolate a profile effect.
+
+### How much work does a hit save?
+
+Run on JDK 17 with Android SDK 35. The opt-in suite uses Robolectric
+native graphics on Linux x86-64 and an explicit Compose frame clock.
+
+```sh
+./gradlew -I tools/navigation.gradle :feature:home:testDebugUnitTest \
+  --tests '*StageBlendTest*' --tests '*BrowseStartTest*' --rerun
+grep 'Stage .*reused' feature/home/build/test-results/testDebugUnitTest/TEST-*StageBlendTest*.xml
+```
+
+The timing comparison calls the same bitmap code with the cache
+unprepared and then prepared, randomizing the order within each pair.
+Each batch runs four Down/Up trips three times. Discard five warm-up
+batches, take the median of 15, then the median of three JVM runs.
+The "reused" column counts unchanged bitmap generations on the first
+four trips, including initial misses. The timing columns measure warm
+execution in **microseconds per intermediate blend**. Source images are
+160 × 90 and 96 × 54. The jitter case uses independent traces per
+batch with up to 2 ms of variation in each frame interval.
+
+| Simulated clock | Reused | Uncached µs | Warm µs | Time saved |
+|---|---:|---:|---:|---:|
+| 30 Hz | 38/48 | 47.947 | 0.114 | 99.8% |
+| 50 Hz | 60/80 | 43.823 | 0.044 | 99.9% |
+| 60 Hz | 74/96 | 42.411 | 0.044 | 99.9% |
+| 60 Hz with jitter | 22/96 | 43.526 | 37.805 | 13.1% |
+| 120 Hz | 80/192 | 43.292 | 19.636 | 54.6% |
+| 60 Hz, new art each frame | 0/96 | 42.830 | 42.102 | 1.7% |
+
+The largest absolute reduction here is under 0.05 ms per frame on the
+host. Drawing the result, GPU uploads, composition, layout, cache
+construction and display presentation are outside the timed section.
+The new-art case has no hits and the small difference varies in sign
+across runs. No speedup is established there.
+
+The tests compare every bitmap in the initial traces against uncached
+output. A separate 900-frame test changes both inputs, overlaps fades,
+overflows the cache and checks that the two prior submissions retain
+their generation IDs. It also checks matching paint alpha and clearing
+on stop. A dock experiment that split the lens interior from the edges
+changed pixel colors and was discarded.
+
+### Android display comparison
+
+Use the same 1280 × 720 Android TV 14 x86 emulator, two virtual cores,
+no KVM, SwiftShader, the same six Continue Watching programs and
+the first dock tile focused. The initial launch after boot lacked the
+program row. Relaunch and wait until it appears before collecting data.
+Both R8 APKs use the same local debug certificate. Check the first
+installed APK against its SHA-256 digest. Install subsequent builds in
+place, run `cmd package compile -f -m verify app.lumen.launcher` on
+the emulator and allow Home to settle. No data reset between builds.
+
+```sh
+python3 tools/measure_dock.py SERIAL --rapid-vertical --runs 3 --json vertical.json
+python3 tools/measure_dock.py SERIAL --rapid --runs 3 --json horizontal.json
+```
+
+Each command warms up once and measures three bursts of 12 key presses.
+Run vertical then horizontal on Round 4 and again on Round 5. Repeat in
+reverse order, starting with horizontal then vertical on Round 5 and
+ending with horizontal then vertical on Round 4. Every group returned
+to the first dock tile. The resulting 24 measured bursts include 288
+direction keys. FPS is the number of within-pass presentation intervals
+divided by their total duration. Android frame counts come independently
+from HWUI. The times below include any host scheduling delays.
+
+| Measurement | Round 4 | Round 5 |
+|---|---:|---:|
+| Vertical FPS, first set | 2.81 | 5.35 |
+| Vertical FPS, reversed order | 5.15 | 5.52 |
+| Vertical FPS, pooled | 3.68 | 5.43 |
+| Horizontal FPS, first set | 2.67 | 3.59 |
+| Horizontal FPS, reversed order | 3.43 | 4.27 |
+| Horizontal FPS, pooled | 2.99 | 3.89 |
+| Combined presentation FPS | 3.30 | 4.56 |
+| Vertical p95 display gap | 673.8 ms | 346.2 ms |
+| Horizontal p95 display gap | 724.4 ms | 584.6 ms |
+| Median time before input | 225.0 ms | 170.3 ms |
+| Median UI interval | 84.1 ms | 61.3 ms |
+| Median render handoff to completion | 64.3 ms | 55.4 ms |
+| Late at input | 212/305 | 204/313 |
+| Missed app deadlines | 305/305 | 313/313 |
+
+The observed FPS increase was 47.8% vertically and 30.1% horizontally,
+or 38.3% over all presentation intervals. Percentages use unrounded
+rates. **These numbers are highly sensitive to test order.** Vertical
+FPS rose 90.7% in the first set but only 7.3% in the second. Even
+the unchanged horizontal blend path showed an improvement. The change
+in time before input is large relative to the CPU cost of one blend.
+There is no direct cache-hit telemetry in these release runs. The
+software emulator missed every app deadline, so neither the pooled
+difference nor the renderer timings establish a 30–50% speedup on TV
+hardware. For hardware validation, repeat the [physical Chromecast
+tests](INSTALL.md#testing-on-a-physical-chromecast) with the same
+display, app order and both build orders.
+
+Native Android screenshots matched Round 4 exactly outside the clock
+rectangle (x 1080–1279, y 0–109) for dock, Continue Watching, second
+program, grid, restored program and Back. These checks cover settled
+views. Intermediate **backdrop** pixels were compared in the native
+graphics tests. The APK passed signature verification. Release lint
+reported no errors and three existing warnings for the vector banner,
+orientation and backup rules.
