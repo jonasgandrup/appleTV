@@ -23,7 +23,7 @@ def shell(serial, command):
 
 
 def measure(serial, dock=False):
-    if APP not in shell(serial, "dumpsys window | grep mCurrentFocus"):
+    if APP not in shell(serial, "dumpsys window displays | grep mCurrentFocus"):
         raise SystemExit("Open Atrium and focus the first dock tile.")
     layers = shell(serial, "dumpsys SurfaceFlinger --list").splitlines()
     matches = [line for line in layers if line.startswith(LAYER)]

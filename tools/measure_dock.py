@@ -25,6 +25,19 @@ def frame_stages(frame):
     return {key: (end - start) / 1e6 for key, start, end in zip(labels, stamps, stamps[1:])}
 
 
+def deadline_counts(records):
+    """Where was each frame relative to its own Android deadline? Counts are cumulative."""
+    known = before_input = before_render = 0
+    for frame in records:
+        deadline = frame.get("FrameDeadline", 0)
+        if not frame["IntendedVsync"] < deadline < 2**63 - 1 or frame_stages(frame) is None:
+            continue
+        known += 1
+        before_input += frame["HandleInputStart"] > deadline
+        before_render += frame["SyncQueued"] > deadline
+    return dict(known=known, late_at_input=before_input, late_at_sync_queue=before_render)
+
+
 def display_gaps(start, latency):
     # The first line is the refresh period. Keep long gaps during reversals,
     # but never bridge the idle time between two separate passes.
@@ -36,7 +49,7 @@ def display_gaps(start, latency):
 
 
 def check_focus(serial):
-    if APP not in shell(serial, "dumpsys window | grep mCurrentFocus"):
+    if APP not in shell(serial, "dumpsys window displays | grep mCurrentFocus"):
         raise SystemExit("Open Atrium and focus the first dock tile.")
 
 
@@ -80,10 +93,10 @@ def measure(serial, rapid=False, vertical=False):
     stages = [frame_stages(row) for row in records]
     if count < 6 or len(frames) < 6:
         raise SystemExit("Insufficient Atrium frames. Check focus and retry.")
-    return display_gaps(start, latency), jank, count, frames, stages
+    return display_gaps(start, latency), jank, count, frames, stages, deadline_counts(records)
 
 
-def pass_record(gaps, missed, count, frames, stages):
+def pass_record(gaps, missed, count, frames, stages, deadlines):
     # Preserve separate runs. Long stalls belong in pooled FPS, while the
     # median pass rate describes how repeatable the result was.
     return {
@@ -93,6 +106,7 @@ def pass_record(gaps, missed, count, frames, stages):
         "rendered_frames": count,
         "hwui_ms": frames,
         "stages_ms": stages,
+        "deadlines": deadlines,
     }
 
 
@@ -135,3 +149,8 @@ if __name__ == "__main__":
         print(f"Median intervals ({len(stages)}/{len(times)} complete timelines)")
         for key in stages[0]:
             print(f"  {key:22} {statistics.median(s[key] for s in stages):6.1f} ms")
+    known = sum(row["deadlines"]["known"] for row in records)
+    if known:
+        at_input = sum(row["deadlines"]["late_at_input"] for row in records)
+        queued = sum(row["deadlines"]["late_at_sync_queue"] for row in records)
+        print(f"Already late at input {at_input}/{known}, by render queue {queued}/{known}")

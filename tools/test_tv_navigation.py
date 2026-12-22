@@ -172,9 +172,17 @@ class DockTimingTest(unittest.TestCase):
         self.assertIsNone(frame_stages(frame))
 
 
+    def test_lateness_uses_each_deadline_and_skips_missing_or_invalid_values(self):
+        from measure_dock import deadline_counts
+        frame = dict(IntendedVsync=10, HandleInputStart=20, SyncQueued=40,
+                     SyncStart=50, FrameCompleted=100)
+        rows = [dict(frame, FrameDeadline=d) for d in (0, 15, 20, 45, 110, 2**63 - 1)]
+        self.assertEqual(dict(known=4, late_at_input=1, late_at_sync_queue=2),
+                         deadline_counts([frame, *rows]))
+
     def test_pass_rate_includes_stalls_and_uses_presentations_only(self):
         from measure_dock import pass_record
-        record = pass_record([20, 20, 20, 20, 420], 2, 6, [9] * 6, [])
+        record = pass_record([20, 20, 20, 20, 420], 2, 6, [9] * 6, [], {})
         self.assertEqual(10.0, record["fps"])
         self.assertEqual(420, record["presentation_gaps_ms"][-1])
         self.assertEqual([9] * 6, record["hwui_ms"])
@@ -189,8 +197,10 @@ class DockTimingTest(unittest.TestCase):
                 "".join(f"0,{ms * 1000000},{(ms + 8) * 1000000}\n" for ms in range(26, 130, 16)))
         replies = [dock.APP, dock.LAYER + "9", "", "", latency + "FRAMESTATS\n" + dump, dock.APP]
         with patch.object(dock, "shell", side_effect=replies) as shell, patch.object(dock.time, "sleep"):
-            gaps, missed, count, frames, stages = dock.measure("emulator-5554", rapid=True)
+            gaps, missed, count, frames, stages, deadlines = dock.measure("emulator-5554", rapid=True)
         self.assertEqual([None] * 7, stages)
+        self.assertEqual(0, deadlines["known"])
+        self.assertIn('window displays', shell.call_args_list[0].args[1])
         self.assertEqual(shell.call_args_list[3].args[1], "cmd input keyevent" + " 22 22 21 21" * 3)
         self.assertEqual((gaps, missed, count, frames), ([16] * 7, 2, 7, [8] * 7))
 

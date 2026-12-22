@@ -50,7 +50,7 @@ def frame_records(dump):
 
 
 def check_focus():
-    focus = shell("dumpsys window | grep mCurrentFocus")
+    focus = shell("dumpsys window displays | grep mCurrentFocus")
     if APP not in focus:
         raise RuntimeError(f"Atrium lost focus: {focus}")
 
@@ -117,7 +117,7 @@ def test_app_switch(out):
         shell("input keyevent 23")
         for _ in range(20):
             time.sleep(0.35)
-            focus = shell("dumpsys window | grep mCurrentFocus")
+            focus = shell("dumpsys window displays | grep mCurrentFocus")
             match = re.search(r"test\.atrium\.tile[0-9]+", focus)
             if match:
                 break
@@ -519,7 +519,7 @@ def test_wake():
             shell("input keyevent KEYCODE_WAKEUP; sleep 2")
         # Atrium is sideloaded on this image. Android may show its stock
         # launcher on wake, just as on a TV without Home redirection.
-        focus = shell("dumpsys window | grep mCurrentFocus")
+        focus = shell("dumpsys window displays | grep mCurrentFocus")
         (out / f"wake-{run}.txt").write_text(focus)
         if APP not in focus:
             shell(f"am start -W -n {APP}/.MainActivity")
