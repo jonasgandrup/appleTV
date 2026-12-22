@@ -412,3 +412,130 @@ After the warm-up and one measured pass, focus returned to the first
 tile. All 24 measured app frames missed their deadlines on software
 emulation. There is no paired FPS result for this round. Physical TV
 performance remains unmeasured.
+
+## Round 3 · Why rapid vertical navigation missed deadlines
+
+The original 24-frame capture has Android jank totals and completion times
+(139–651 ms) but lacks individual pipeline timestamps. It cannot tell us
+where each of those 24 frames was delayed. To reproduce the issue, run the
+following on both releases from the first dock tile with Continue Watching
+visible, after the launcher has settled.
+
+```sh
+python3 tools/measure_dock.py emulator-5554 --rapid-vertical --runs 4 --json vertical.json
+```
+
+Each four-pass set warms up once, then repeats Down, Down, Up, Up three times per
+pass. It records SurfaceFlinger gaps separately from HWUI frames. For
+each completed, unflagged HWUI record in the reset window, the JSON
+includes four elapsed intervals in `stages_ms`. Missing or nonmonotone
+timestamps give a null entry. The intervals include time spent waiting.
+
+| Interval | Android timestamps | Interpretation |
+|---|---|---|
+| Before input | IntendedVsync → HandleInputStart | Frame start delay, including scheduling or earlier work |
+| UI | HandleInputStart → SyncQueued | Input phase through animation, traversal and recording |
+| Queue wait | SyncQueued → SyncStart | Waiting for the render thread |
+| Render to completion | SyncStart → FrameCompleted | Synchronization, rendering, buffer and completion waits |
+
+The input phase is a frame marker. It does not time the remote key's
+delivery. The last interval is also broader than GPU execution. Compare
+against each frame's own `FrameDeadline` because Android can adjust the
+deadline after stalls. The two late counts are cumulative. The app and
+display have different histories and may have different sample counts.
+Focus checks now query current displays, excluding window history from
+a previous Android input timeout.
+
+### Setup and control
+
+Same Android TV 14 x86 emulator, 1280 × 720, nominal 60 Hz, two guest
+cores, no KVM, SwiftShader, six local Watch Next programs. Round 2
+(`ea6b190`) ran first, then the R8 release built from the app code at
+`88a933c`, installed in place. The installed round 2 SHA-256 matched
+the saved release. Then the order was reversed for another four passes
+per release, with the previous version installed in place last. Both
+used the same local debug certificate. No builds ran during timed passes.
+The first attempted warm-up timed out
+during Android startup with system input timeouts and missing listings.
+It yielded no measured pass.
+
+A separate full-screen Android View continuously moved a single solid
+rectangle using `postInvalidateOnAnimation`. Android marked **135 of 149**
+frames late after warm-up, even with no Compose tree, glass, artwork or
+remote navigation. An earlier control overlapping compilation timed out
+during data collection and was excluded. The control demonstrates the
+emulator's limits. Its workload is different and its times cannot be
+subtracted from Atrium's.
+
+### Changes
+
+- The dock and Continue Watching point directly to each other's focus
+  groups. Each group's restorer still selects the last visited tile.
+  Without both groups, normal focus search remains available.
+- A snapshot observer starts the stage transition and return scroll
+  together without waiting for home-screen recomposition. Reversing
+  cancels both. A test drives this with an explicit Compose frame clock.
+- Program captions follow the tile's existing focus spring, including
+  reversals. This removes a separate fade animation per program. The
+  caption slot retains its height. The dock travel curve, timing, tile
+  size, wallpaper and glass effects are unchanged.
+
+### Animation start and navigation checks
+
+```sh
+./gradlew -I tools/navigation.gradle :feature:home:testDebugUnitTest --tests '*BrowseStartTest'
+```
+
+With the same Compose recomposer, focus change and easing function, the
+position first changed on the second clock tick after the change, versus
+the third with the original keyed effect. This held at simulated 30, 50,
+60 and 120 Hz. One tick at 60 Hz is 16.7 ms. This isolates animation
+scheduling and does not include physical key delivery, layout, drawing
+or presentation.
+
+Six settled views matched the previous release outside the clock and
+its shadow. The two program selections, grid and restored selection
+matched across every pixel. Up restored the second program, and Back
+returned to the first dock tile.
+
+### Eight rapid passes per release
+
+| Measurement | Round 2 | Round 3 |
+|---|---:|---:|
+| Presentation FPS, first set | 3.47 | 3.03 |
+| Presentation FPS, reversed order | 2.92 | 3.27 |
+| Pooled presentation FPS | 3.17 | 3.15 |
+| Display intervals | 249 | 199 |
+| Median display gap | 239.2 ms | 252.9 ms |
+| 95th percentile display gap | 743.8 ms | 719.7 ms |
+| Worst display gap | 1580.3 ms | 885.9 ms |
+| Android deadline misses | 242/242 | 196/196 |
+| Already late at input | 172/242 | 138/196 |
+| Late by render queue | 203/242 | 159/196 |
+| Median frame completion | 462.4 ms | 448.1 ms |
+| 95th percentile completion | 1064.7 ms | 921.3 ms |
+| Median before input | 272.2 ms | 255.1 ms |
+| Median UI | 81.1 ms | 89.0 ms |
+| Median queue wait | 1.8 ms | 2.1 ms |
+| Median render to completion | 81.5 ms | 82.9 ms |
+
+Each set finished back on the first tile. Pooled FPS uses the number of
+presentation intervals divided by their summed duration, excluding the
+idle time between passes. Stage medians do not sum to the median total.
+
+**Interpretation.** On the previous build, 172 of 242 frames were late
+before the frame's input phase. Another 31 were late by render handoff,
+and the remaining 39 missed during or after handoff. The largest median
+interval came before input. This can include earlier work and CPU
+scheduling delays. It cannot be assigned entirely to Android or the app.
+Both UI and rendering intervals were also far over one 60 Hz refresh on
+this emulator.
+
+The updated build began moving earlier in the clock test. It also
+recorded fewer frames per burst. Median UI time and display gap rose
+while the long-tail completion and display gaps fell. Both releases
+missed every deadline. The FPS ranking flipped with run order and the
+pooled rates were essentially unchanged. Treat the build as a candidate
+for physical testing. There is no demonstrated sustained FPS increase.
+For a real TV, use the paced four-move test in `tools/measure_vertical.py`
+and check the new stage breakdown in `tools/measure_dock.py` on both APKs.
