@@ -69,7 +69,6 @@ internal fun UpNextRow(
     tileWidth: Dp = LumenDimens.ProgramTileWidth,
     tileHeight: Dp = LumenDimens.ProgramTileHeight,
     focusScale: Float = PROGRAM_FOCUS_SCALE,
-    cacheRow: Boolean = false,
     canFocus: (() -> Boolean)? = null,
     rowFocus: FocusRequester? = null,
     above: FocusRequester? = null,
@@ -85,19 +84,11 @@ internal fun UpNextRow(
             },
             color = LumenColors.TextSecondary,
         )
-        // The recommendation strip fades as a unit behind the moving dock. Keep
-        // its heading separate and let the TV reuse one layer for visible artwork.
-        // Release it while browsing the strip so focus shadows are never clipped.
-        val artwork = if (cacheRow) {
-            var active by remember { mutableStateOf(false) }
-            Modifier.onFocusChanged { active = it.hasFocus }.graphicsLayer {
-                compositingStrategy = if (active) CompositingStrategy.ModulateAlpha else CompositingStrategy.Offscreen
-            }
-        } else Modifier
+        // Cache each poster at its own size, including progress and the resting rim.
+        // Leave the transparent caption area and gaps out of the artwork cache.
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(artwork)
                 .then(if (rowFocus != null) Modifier.focusRequester(rowFocus) else Modifier)
                 // Entering for the first time starts at the first tile, wherever focus came from.
                 .focusRestorer { firstTile },
@@ -117,7 +108,6 @@ internal fun UpNextRow(
                     tileWidth,
                     tileHeight,
                     focusScale,
-                    cacheArtwork = !cacheRow,
                 )
             }
         }
@@ -138,7 +128,6 @@ private fun UpNextTile(
     width: Dp,
     height: Dp,
     focusScale: Float,
-    cacheArtwork: Boolean,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -165,7 +154,6 @@ private fun UpNextTile(
         onLongClick = { onOptions(item, bounds.inWindow()) },
         width = width,
         height = height,
-        cacheArtwork = cacheArtwork,
         focusScale = focusScale,
         badge = item.badge,
         tileModifier = focusModifier

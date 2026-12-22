@@ -62,7 +62,7 @@ def burst(serial, vertical=False):
     time.sleep(3)
 
 
-def measure(serial, rapid=False, vertical=False):
+def measure(serial, rapid=False, vertical=False, *, continuous=False):
     check_focus(serial)
     layers = shell(serial, "dumpsys SurfaceFlinger --list").splitlines()
     matches = [line for line in layers if line.startswith(LAYER)]
@@ -76,9 +76,12 @@ def measure(serial, rapid=False, vertical=False):
             dumpsys gfxinfo {APP} framestats""")
         latency, dump = output.split("FRAMESTATS\n")
     else:
+        # Keep the same four hardware taps. A shorter pause starts the next
+        # move before the backdrop settles, without filtering any long gaps.
+        pause = "0.10" if continuous else "0.26"
         output = shell(serial, f"""dumpsys gfxinfo {APP} reset >/dev/null
             sleep 0.3
-            for key in 22 22 21 21; do input keyevent $key; sleep 0.26; done
+            for key in 22 22 21 21; do input keyevent $key; sleep {pause}; done
             sleep 0.9
             dumpsys gfxinfo {APP} framestats
             echo SURFACE
@@ -118,6 +121,8 @@ if __name__ == "__main__":
     parser.add_argument("serial", help="Device identifier from adb devices")
     parser.add_argument("--runs", type=int, default=4)
     rapid = parser.add_mutually_exclusive_group()
+    rapid.add_argument("--continuous", action="store_true",
+                       help="Warm up once, then use 100 ms pauses between the four hardware taps")
     rapid.add_argument("--rapid", action="store_true",
                        help="Warm up once, then send twelve horizontal taps per pass in a single command")
     rapid.add_argument("--rapid-vertical", action="store_true",
@@ -132,14 +137,19 @@ if __name__ == "__main__":
     if args.rapid or args.rapid_vertical:
         check_focus(args.serial)
         burst(args.serial, args.rapid_vertical)
-    passes = [measure(args.serial, args.rapid, args.rapid_vertical) for _ in range(args.runs)]
+    if args.continuous:
+        measure(args.serial, continuous=True)
+    passes = [measure(args.serial, args.rapid, args.rapid_vertical, continuous=args.continuous)
+              for _ in range(args.runs)]
     label = "Rapid vertical" if args.rapid_vertical else "Rapid horizontal" if args.rapid else "Horizontal"
+    if args.continuous:
+        label = "Continuous horizontal"
     report(label, [gap for gaps, *_ in passes for gap in gaps], period / 1e6)
     records = [pass_record(*row) for row in passes]
     if args.json:
         args.json.write_text(json.dumps({
             "refresh_ns": period, "rapid": args.rapid or args.rapid_vertical,
-            "vertical": args.rapid_vertical, "passes": records,
+            "vertical": args.rapid_vertical, "continuous": args.continuous, "passes": records,
         }, indent=2) + "\n")
     print(f"Median pass {statistics.median(row['fps'] for row in records):.2f} fps")
     missed = sum(row[1] for row in passes)

@@ -33,7 +33,7 @@ class TransitionFractionTest {
         val period = 1_000_000_000L / rate
         var now = 0L
         try {
-            for (duration in if (fade) listOf(110, 145, 200) else listOf(90, 137, 205)) {
+            for (duration in if (fade) listOf(90, 110, 145, 175, 200) else listOf(90, 137, 205)) {
                 // Restart the fade from a new snapshot, including before its first tick.
                 for (limit in listOf(0, 3, 1, 200)) {
                     var before = 0f

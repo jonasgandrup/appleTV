@@ -1073,3 +1073,195 @@ the third dock tile. Returning left restored the second app and its
 original shelf. After visiting the second program, leaving and coming
 back, Up again selected the first program. The screenshots matched
 the expected states outside the clock.
+
+## 22 December 2026 · Physical Chromecast navigation
+
+Compared release builds of `main` (`a8813a2`) and the local changes on top of
+`a803be7` on a Chromecast running Android 14 at 1920 × 1080 and 59.94 Hz.
+Both used speed compilation, the same six apps, artwork and Home Button service.
+The optimized APK had SHA-256
+`e1eecc444435017152f82c42cb7cce672657463af6db37c3dec55ce29acd1961`.
+
+### Where the time went
+
+In a diagnostic trace of the unmodified rendering branch, Compose checked
+accessibility changes 68 times, averaging 10.45 ms per check and reaching
+31.91 ms. One refresh takes 16.68 ms. Atrium Home Button was the only bound
+service and subscribes only to window changes. On Android 13 and above,
+the optimized launcher groups the home rows into one empty semantics node
+only for this configuration. It observes service and touch exploration changes
+and keeps the normal tree for other configurations. Settings, overlays and
+the clock are outside the group.
+
+The shelf keeps cached children in place while tracking recency separately.
+Its fades update opacity from the frame clock. During vertical travel, the
+renderer interpolates the existing grid of blurred colors on Android 13+
+for opaque stages. The endpoints retain the original textures.
+
+A separate nine-second Perfetto trace per build used eight horizontal
+taps (Right Right Left Left twice) followed by eight vertical taps
+(Down Down Up Up twice), with 260 ms after each input command.
+
+| Trace observation | Main | Optimized |
+|---|---:|---:|
+| Average semantics check | 8.41 ms | 1.25 ms |
+| Total time in Recomposer:recompose | 143.8 ms | 40.5 ms |
+| Total time in postAndWait | 569.6 ms | 865.9 ms |
+| Median horizontal input to presentation | 70.7 ms | 55.1 ms |
+| Median vertical input to presentation | 73.3 ms | 68.9 ms |
+
+Input timing ends at the first displayed app frame that started after
+delivery. It excludes Bluetooth and panel latency. These small trace samples
+are diagnostic. Time waiting for the render thread increased, and 25 of the
+30 late frames in the ordinary dock test first crossed their deadlines at
+buffer swap or completion. Those timestamps alone cannot isolate GPU cost.
+
+### Presentation measurements
+
+| Workload | Main | Optimized |
+|---|---:|---:|
+| Continuous dock FPS | 55.25 | 58.73 |
+| Median continuous pass FPS | 56.34 | 58.94 |
+| Continuous gaps longer than 1.5 refreshes | 43/542 | 12/583 |
+| Continuous 95th percentile gap | 33.37 ms | 16.68 ms |
+| Continuous Android jank | 54/552 (9.78%) | 24/593 (4.05%) |
+| Dock FPS including pauses | 55.06 | 54.73 |
+| Vertical FPS | 56.47 | 56.77 |
+
+Use the [physical Chromecast procedure](INSTALL.md#testing-on-a-physical-chromecast).
+The first block interleaved five regular dock passes with five vertical
+passes after a warm-up. Five continuous passes followed their own warm-up.
+The second block repeated five vertical and five continuous passes with
+the comparison order reversed. The default dock route used 260 ms waits
+after each key command, while `--continuous` used 100 ms. Pooled FPS uses
+the sum of the measured intervals divided by their duration. Vertical
+timing isolates each move. The dock retains every gap within each pass.
+
+Continuous movement improved in both blocks. The other routes were close
+and still dropped frames. In an earlier trial before changing the vertical
+blur, one continuous pass included a 500.5 ms gap near the end. That trial
+averaged 53.5 FPS across five passes, with a median of 58.9 FPS. All final
+build measurements above use the APK identified at the top of this section.
+
+Settled dock screenshots matched outside the clock. Leaving a scrolled
+shelf and returning restored its first item pixel for pixel. Android UI
+automation could read app labels, and Home returned to Atrium from Android
+Settings. A live screen reader was not tested.
+
+## 22 December 2026 · Repeat navigation tests on the Chromecast
+
+The recommendation row now uses the same per-poster cache as Continue
+Watching. Previously, a single offscreen layer covered the entire width,
+including gaps and space reserved for captions. Its compositing mode also
+changed on focus. The new path reuses each poster with its progress bar
+and resting rim, leaving focus highlights, shadows and text independent.
+Poster dimensions, animation curves, timings and glass settings stayed
+the same as in the previous optimized APK.
+
+While Home is resumed on API 31+, the launcher also reports UI work to
+Android's performance hint session when available. It measures input,
+animation, layout and drawing on completed frames. The target reserves
+one quarter of a refresh for this work. It requests no extra frames.
+Hints alone measured 58.13 FPS horizontally and 56.51 vertically over
+five passes. Two other trials, retaining moving glass crops and delaying
+the moving lens until the first displacement, did not show a reliable
+improvement and were discarded.
+
+### Presentation intervals
+
+Release SHA-256
+`2ffdd36a9150e63bdbd10b146a00fa4e19736a8a7eda7da87ca60a57d26b9e51`.
+Same Android 14 Chromecast, six apps, 1080p, 59.94 Hz and speed compilation.
+Each block had one excluded warm-up and five measured passes. Each pass
+ran the continuous dock route (Right Right Left Left, 100 ms sleeps)
+and four vertical moves (Down Down Up Up, 950 ms sleeps). The input
+commands also take time. SurfaceFlinger times include all within-pass
+horizontal gaps and isolate each vertical move. FPS pools intervals by
+duration. A late gap exceeds 1.5 refresh periods. This measures motion
+after the first displayed frame for each sequence.
+
+| Build | Passes | Horizontal FPS | Late | Vertical FPS | Late |
+|---|---:|---:|---:|---:|---:|
+| Main a8813a2 | 10 | 54.13 | 55/540 | 56.29 | 31/478 |
+| Previous optimized | 10 | 58.14 | 18/582 | 55.75 | 31/426 |
+| Poster cache | 15 | 59.19 | 11/868 | 59.23 | 8/665 |
+
+The first two five-pass blocks on the poster APK used the same installation.
+A third followed another install after retesting both reference APKs. Main
+varied from 54.64 to 58.01 FPS vertically between blocks. The data support
+a reduction in missed refreshes, with uncertainty about the contribution of
+each individual change. Warm-up gaps are separate in the CSV.
+
+The poster build's 95th percentile was 16.68 ms and its worst interval was
+33.37 ms in both directions. All 270 intervals between Continue Watching
+and the grid met the display cadence. Six misses were on the way down
+from the dock and two were on the way back. Each occurred within the first
+two intervals of the move. Horizontal movement still had occasional misses
+around repeated input.
+
+### Diagnostic checks
+
+Of 883 horizontal frames Android marked 26 late, including 23 whose first
+observed deadline crossing was at swap or frame completion. Of 727 vertical
+frames Android marked 71 late, including 34 first observed during traversal
+or by the time drawing was queued. Android deadlines include initial frames
+and do not correspond one-to-one to presentation gaps. A separate 16-tap
+Perfetto trace measured median input to first display at 59.3 ms horizontally
+and 66.6 ms vertically, excluding Bluetooth and panel latency.
+
+On a settled 1080p dock capture, poster pixels differed by up to 5 levels per
+8-bit channel from the previous APK. The rest matched outside the clock.
+A separate recording showed the artwork transitions, glass and focus effects.
+Moving to another recommendation and returning to the first restored its
+screenshot exactly. UI automation could read app labels and Home returned to
+Atrium from Android Settings. These are spot checks of the visuals.
+
+A later rebuild of the same source produced different DEX and baseline
+profile bytes (APK SHA-256
+`d5ee697bf092d26994c91798df2a3920a8d648e1886db4401607fea44880205e`).
+It measured 58.10 FPS horizontally (9/284 late) and 58.60 vertically
+(5/218 late) over five passes. Its excluded horizontal warm-up measured
+33.59 FPS. The cause of the variation is unclear. The distributed APK is
+the one from the 15-pass test. Neither build sustained every refresh.
+
+## 22 December 2026 · Dock boundary checks
+
+The reference was the exact poster-cache APK above, with checksum starting
+`2ffdd36a`. Each comparison had one warm-up and five full passes, then
+a separate warm-up and twelve isolated Down/Up pairs between the first
+dock tile and Continue Watching. The TV stayed at 59.94 Hz. Each test
+used the same artwork, speed compilation and input pauses as above.
+
+The first two measurements cover the isolated pair. The last two cover
+the full route. Each cell gives pooled FPS (late intervals/total).
+
+| APK in test order | Leave dock | Return to dock | Horizontal | Vertical |
+|---|---:|---:|---:|---:|
+| Reference | 59.23 (2/168) | 59.94 (0/166) | 58.93 (5/293) | 59.67 (1/225) |
+| Prepare caption | 55.06 (14/158) | 58.52 (4/165) | 58.13 (9/289) | 54.70 (16/219) |
+| Prepare caption, no hints | 57.20 (8/167) | 59.94 (0/167) | 58.12 (9/287) | 59.15 (3/226) |
+| Record blur commands | 54.65 (15/155) | 58.10 (5/158) | 57.54 (12/288) | 56.24 (14/213) |
+| Reference reinstalled | 55.36 (13/157) | 58.84 (3/161) | 58.13 (9/289) | 56.01 (15/214) |
+| Prepare caption, no hints reinstalled | 55.44 (13/160) | 58.86 (3/164) | 57.30 (13/282) | 55.11 (19/217) |
+
+The caption trial prepared the first title early and kept the caption
+in place when the Home shortcut was the only accessibility service.
+With the extra performance hints removed, median first-frame UI work
+fell from 9.90 to 4.08 ms on Down and from 13.33 to 7.35 ms on Up.
+These intervals run from HandleInputStart to SyncQueued across both
+installations of each APK.
+This was insufficient to improve presentation. In the first reference
+block the median interval from buffer swap to GPU completion on the
+first Down frame was 19.13 ms. This includes queueing and can overlap
+other frames. It does not isolate GPU execution.
+
+The same APK varied across installations. None of the three variants
+established a consistent win. The reference renderer remains in place.
+To reproduce the isolated test use the [physical Chromecast instructions](INSTALL.md#testing-on-a-physical-chromecast).
+
+A final independent installation check using the documented command
+measured 55.4 FPS leaving the dock (13/157 late) and 58.1 returning (5/155
+late). The 12 cycles averaged 56.7 FPS, with a worst interval of 33.37 ms.
+The installed checksum matched the reference after opening Android Settings
+and pressing Home. The Home service was bound, and UI automation read the
+app labels. No build sustained every refresh across all runs.

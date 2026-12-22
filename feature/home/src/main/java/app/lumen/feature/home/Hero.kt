@@ -7,8 +7,6 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.os.Build
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +18,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,69 +73,72 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun Hero(
     focused: State<AppInfo?>,
-    shelfArt: ShelfArt?,
+    shelfArt: State<ShelfArt?>,
     previewNeighbors: Int,
     onProgramOptions: (UpNextItem, Rect) -> Unit,
     onRecommendationFocused: (UpNextItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val wanted = shelfArt?.takeIf { it.recommendations.isNotEmpty() }
-    // Retain the visible preview and only as many neighbors as we prefetch. Keep their lazy
-    // layouts measured, but only place the rows participating in the fade.
-    var rows by remember { mutableStateOf(listOfNotNull(wanted)) }
-    var shown by remember { mutableStateOf(wanted?.packageName) }
-    var cleared by remember { mutableStateOf(wanted == null) }
-    var visited by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(wanted) {
-        if (shown != wanted?.packageName) {
-            shown = null
-            delay(90)
-        }
-        // A visited strip has a saved scroll position. Drop it on departure so
-        // returning to this app always starts with its first recommendation.
-        val next = wanted?.packageName
-        // Crossing an app with no shelf should not tear down the previous
-        // lazy row. Keep only unvisited neighbors, unplaced and unfocusable.
-        val retained = rows.filterNot { it.packageName == next || it.packageName == visited }
-        rows = if (wanted == null) retained.takeLast(previewNeighbors)
-            else (retained + wanted).takeLast(1 + previewNeighbors)
-        cleared = wanted == null
-        if (visited != next) visited = null
-        shown = next
+    // A cached switch changes only the fading rows. Reading the requested
+    // shelf in composition would also rebuild the hero on the input frame.
+    val previews = remember { ShelfPreviews<ShelfArt>() }
+    var rows by remember { mutableStateOf(emptyList<ShelfArt>()) }
+    var shown by remember { mutableStateOf<String?>(null) }
+    var cleared by remember { mutableStateOf(true) }
+    LaunchedEffect(shelfArt, previewNeighbors) {
+        snapshotFlow { shelfArt.value?.takeIf { it.recommendations.isNotEmpty() } }
+            .collectLatest { wanted ->
+                val next = wanted?.packageName
+                if (shown != next) {
+                    shown = null
+                    delay(90)
+                }
+                rows = previews.show(next, wanted, previewNeighbors)
+                cleared = wanted == null
+                shown = next
+            }
     }
     Box(modifier) {
         for (target in rows) key(target.packageName) {
             val pkg = target.packageName
-            val active = shown == pkg
-            val opacity = remember { Animatable(0f) }
-            LaunchedEffect(active, cleared) {
-                // A slow frame can outlast the 90 ms departure. Reset hidden
-                // rows so the next arrival still starts fully transparent.
-                if (cleared) {
-                    if (opacity.value != 0f) opacity.snapTo(0f)
-                } else if (active || opacity.value != 0f) {
-                    opacity.animateTo(if (active) 1f else 0f, tween(if (active) 175 else 90))
+            val opacity = remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(pkg) {
+                snapshotFlow {
+                    when {
+                        cleared -> ShelfVisibility.Hidden
+                        shown == pkg -> ShelfVisibility.Arriving
+                        else -> ShelfVisibility.Departing
+                    }
+                }.collectLatest { visibility ->
+                    val from = opacity.floatValue
+                    val to = if (visibility == ShelfVisibility.Arriving) 1f else 0f
+                    if (visibility == ShelfVisibility.Hidden) {
+                        opacity.floatValue = 0f
+                    } else if (from != to) {
+                        transitionFraction(if (to == 1f) 175 else 90) { t ->
+                            opacity.floatValue = from + (to - from) * t
+                        }
+                    }
                 }
             }
             val first = remember { FocusRequester() }
-            val placed = remember { derivedStateOf { opacity.value > 0f } }
+            val placed = remember { derivedStateOf { !cleared && opacity.floatValue > 0f } }
             UpNextRow(
                 items = target.recommendations,
                 heading = target.heading,
                 firstTile = first,
                 onOptions = onProgramOptions,
                 onItemFocused = {
-                    visited = pkg
+                    previews.visited = pkg
                     onRecommendationFocused(it)
                 },
                 canFocus = { !cleared && pkg == focused.value?.packageName },
                 tileWidth = LumenDimens.ShelfRowTileWidth,
                 tileHeight = LumenDimens.ShelfRowTileHeight,
                 focusScale = SHELF_ROW_FOCUS_SCALE,
-                cacheRow = true,
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
                     .offset(y = LumenDimens.SafeVertical - 6.dp)
-                    .stageVisibility(opacity.asState(), placed, hidden = cleared),
+                    .stageVisibility(opacity, placed),
             )
         }
     }
@@ -367,7 +369,9 @@ internal fun Backdrop(
                 } else if (!image.hasAlpha && image.width == STAGE_BLUR_WIDTH && image.height == STAGE_BLUR_HEIGHT &&
                     (mix == 1f || outgoing?.hasAlpha == false)
                 ) {
-                    if (ui.motionPressure.compact) {
+                    // Moving the full grid is already fill-rate intensive. Use the existing
+                    // interpolated blur during travel and the exact texture at both endpoints.
+                    if (ui.motionPressure.compact || (blur > 0f && Build.VERSION.SDK_INT >= 33)) {
                         mesh.value.draw(this, image, outgoing, mix, frosted, blur)
                     } else {
                         drawImage(blend.frame(outgoing, image, mix, frosted, blur), dstSize = stretched)

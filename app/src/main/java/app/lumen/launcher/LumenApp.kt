@@ -51,6 +51,7 @@ fun LumenApp(
     window: Window,
 ) {
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
+    if (destination == Destination.Home) FrameHints(window)
     val report by container.profiler.report.collectAsStateWithLifecycle()
     val record = destination == Destination.Home && report?.enabled == true
     LifecycleResumeEffect(record, window) {

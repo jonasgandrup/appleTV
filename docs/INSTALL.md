@@ -250,6 +250,14 @@ open Atrium, focus the first dock tile, then leave the remote untouched and run
 `python3 tools/measure_vertical.py SERIAL --runs 5`. This uses SurfaceFlinger
 timestamps and reports frame gaps against the actual refresh period.
 
+To isolate the dock boundary, stay on the first dock tile and run
+`python3 tools/measure_vertical.py SERIAL --dock --warm-up --runs 12 --json dock-boundary.json`.
+Each pass goes down to Continue Watching and straight back up. The file
+keeps the warm-up separate. The first interval is the gap between the
+first two displayed frames of a move. An empty `late_intervals` list
+means every measured gap was within 1.5 refresh periods. This check
+excludes the time between input and the first frame.
+
 For horizontal moves, start on the first tile with at least three pinned apps.
 Run `python3 tools/measure_dock.py SERIAL --runs 4` on each release with the
 same apps in the same order. Each pass moves right twice and left twice.
@@ -257,6 +265,14 @@ The first line measures intervals between frames presented on screen. The
 second reports Android's rendering deadlines and 95th percentile frame time.
 Run once to warm the rows before comparing steady performance. Keep the
 first pass separately to check how newly loaded artwork affects navigation.
+
+For continuous dock movement, run
+`python3 tools/measure_dock.py SERIAL --continuous --runs 5 --json dock.json`.
+This runs a warm-up, then repeats the same four directions with a 100 ms
+pause after each input command instead of 260 ms. The command itself also
+takes time. Keep these results separate from the default test, which can
+include idle time after an animation settles. Both measurements keep all
+presentation gaps, including unrelated redraws after a pause.
 
 ### Checking artwork refreshes
 

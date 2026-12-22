@@ -204,6 +204,22 @@ class DockTimingTest(unittest.TestCase):
         self.assertEqual(shell.call_args_list[3].args[1], "cmd input keyevent" + " 22 22 21 21" * 3)
         self.assertEqual((gaps, missed, count, frames), ([16] * 7, 2, 7, [8] * 7))
 
+    def test_continuous_pass_only_shortens_the_hardware_pause(self):
+        from unittest.mock import patch
+        import measure_dock as dock
+
+        def command(continuous):
+            replies = [dock.APP, dock.LAYER + "9", TimeoutError()]
+            with patch.object(dock, "shell", side_effect=replies) as shell:
+                with self.assertRaises(TimeoutError):
+                    dock.measure("tv", continuous=continuous)
+                return shell.call_args.args[1]
+
+        regular = command(False)
+        self.assertIn("for key in 22 22 21 21", regular)
+        self.assertIn("sleep 0.26;", regular)
+        self.assertEqual(regular.replace("sleep 0.26;", "sleep 0.10;"), command(True))
+
     def test_rapid_vertical_round_trip(self):
         from unittest.mock import patch
         import measure_dock as dock
@@ -305,3 +321,52 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(5, dock_column('<root><node focused="true" bounds="[1580,730][1840,910]"/></root>'))
         with self.assertRaises(RuntimeError):
             dock_column("<root/>")
+
+
+class DockTransitionTest(unittest.TestCase):
+    def test_isolated_moves_keep_early_drops_and_exclude_time_between_presses(self):
+        from measure_vertical import intervals, move_record
+
+        history = "Stats since: 100ns\n16683333\n" + "".join(
+            f"0 {ms * 1000000} 0\n" for ms in (10, 43, 60, 1010, 1026, 1059)
+        )
+        down, up = intervals(history)
+        self.assertEqual([33, 17], down)
+        self.assertEqual([16, 33], up)
+        self.assertEqual([1], move_record(down, 16.68)["late_intervals"])
+        self.assertEqual([2], move_record(up, 16.68)["late_intervals"])
+        self.assertEqual([], move_record([16.68] * 14, 16.68)["late_intervals"])
+
+    def test_out_of_order_presentations_cannot_inflate_fps(self):
+        from measure_vertical import intervals
+        with self.assertRaisesRegex(SystemExit, "Unordered"):
+            intervals("Stats since: 100ns\n16683333\n0 400 0\n0 300 0")
+
+    def test_dock_json_separates_warm_up_and_labels_both_directions(self):
+        import json
+        import runpy
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        def latency(times):
+            return "Stats since: 0ns\n16683333\n" + "".join(f"0 {ms * 1000000} 0\n" for ms in times)
+
+        calls = ["16683333"]
+        for stamps in [(10, 43, 76, 1000, 1017, 1034), (10, 27, 44, 1000, 1017, 1050)]:
+            calls.extend(["app.lumen.launcher", "app.lumen.launcher/app.lumen.launcher.MainActivity#42",
+                          latency(stamps)])
+        with TemporaryDirectory() as root:
+            output = Path(root) / "dock.json"
+            args = ["measure_vertical.py", "sample-tv", "--dock", "--warm-up", "--runs", "1",
+                    "--json", str(output)]
+            with patch("sys.argv", args), patch("subprocess.check_output", side_effect=calls), patch("builtins.print"):
+                runpy.run_module("measure_vertical", run_name="__main__")
+            data = json.loads(output.read_text())
+            self.assertEqual(16683333, data["refresh_ns"])
+            self.assertEqual([1, 2], data["warm_up"]["Dock to Continue"]["late_intervals"])
+            self.assertEqual(1, len(data["passes"]))
+            measured = data["passes"][0]
+            self.assertEqual([], measured["Dock to Continue"]["late_intervals"])
+            self.assertEqual([2], measured["Continue to dock"]["late_intervals"])
+            self.assertNotIn("sample-tv", output.read_text())

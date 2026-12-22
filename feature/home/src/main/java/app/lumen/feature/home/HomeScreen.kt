@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -28,8 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lumen.core.apps.AppInfo
-import app.lumen.core.apps.ShelfArt
-import app.lumen.core.apps.UpNextItem
 import app.lumen.core.designsystem.LocalGlassBackdrop
 import app.lumen.core.designsystem.LocalLiveFrost
 import app.lumen.core.designsystem.LocalUiSounds
@@ -212,8 +209,8 @@ fun HomeScreen(
                 ui = ui,
             )
 
-            Box(Modifier.fillMaxSize()) {
-                StageTitle(
+            Box(Modifier.fillMaxSize().then(homeRowSemantics())) {
+                Hero(
                     focused = focused,
                     shelfArt = heroArt,
                     previewNeighbors = viewModel.previewNeighbors,
@@ -325,25 +322,6 @@ fun HomeScreen(
             HomeOverlays(ui, state, viewModel, device, openFolder, folderActions, shelfDock)
         }
     }
-}
-
-@Composable
-private fun StageTitle(
-    focused: State<AppInfo?>,
-    shelfArt: State<ShelfArt?>,
-    previewNeighbors: Int,
-    onProgramOptions: (UpNextItem, Rect) -> Unit,
-    onRecommendationFocused: (UpNextItem) -> Unit,
-    modifier: Modifier,
-) {
-    Hero(
-        focused = focused,
-        shelfArt = shelfArt.value,
-        previewNeighbors = previewNeighbors,
-        onProgramOptions = onProgramOptions,
-        onRecommendationFocused = onRecommendationFocused,
-        modifier = modifier,
-    )
 }
 
 @Composable
