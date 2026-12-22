@@ -9,21 +9,23 @@ import android.graphics.Rect
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Decodes [bytes] center-cropped to the shape of [width] by [height], keeping the top of tall art,
- * where faces and titles usually are. Null when it's narrower than [minWidth] or not landscape.
- *
- * With [upscale], the result is exactly [width] by [height]. Without it, art smaller than that keeps
- * its own size, as stretching it here would only cost memory; the GPU stretches it as cheaply.
- * Decodes subsampled when the source is far larger, so a 4K poster never sits in memory whole.
- */
-internal fun decodeArt(bytes: ByteArray, width: Int, height: Int, upscale: Boolean, minWidth: Int = 0): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val sourceW = bounds.outWidth
-    val sourceH = bounds.outHeight
-    if (sourceW < minWidth || sourceH <= 0 || sourceW < sourceH) return null
+/** Inspect each header once, including when a poster and a thumbnail
+ * compete for the same slot. A corrupt first choice can still fall back. */
+internal fun decodeArt(images: List<ByteArray>, width: Int, height: Int, upscale: Boolean, minWidth: Int): Bitmap? {
+    val candidates = images.mapNotNull { bytes ->
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth < minWidth || bounds.outHeight <= 0 || bounds.outWidth < bounds.outHeight) null
+        else Landscape(bytes, bounds.outWidth, bounds.outHeight)
+    }
+    if (candidates.size == 1) return candidates[0].decode(width, height, upscale)
+    return candidates.sortedByDescending { it.sourceW }.firstNotNullOfOrNull { it.decode(width, height, upscale) }
+}
 
+private class Landscape(val bytes: ByteArray, val sourceW: Int, val sourceH: Int)
+
+/** Keep faces near the top of tall art and subsample large images before cropping. */
+private fun Landscape.decode(width: Int, height: Int, upscale: Boolean): Bitmap? {
     val aspect = width.toFloat() / height
     val sample = artworkSample(sourceW, sourceH, width, height)
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
@@ -40,10 +42,17 @@ internal fun decodeArt(bytes: ByteArray, width: Int, height: Int, upscale: Boole
     val outH = (cropH * scale).roundToInt().coerceAtLeast(1)
     val left = (sourceW - cropW) / 2 * s
     val top = (bar + (pictureH - cropH) * 0.2f) * s
+    val crop = Rect(left.roundToInt(), top.roundToInt(), (left + cropW * s).roundToInt(), (top + cropH * s).roundToInt())
+    // An opaque sRGB decode at the requested size needs no conversion or copy.
+    if (decoded.width == outW && decoded.height == outH && crop.left == 0 && crop.top == 0 &&
+        crop.right == outW && crop.bottom == outH && !decoded.hasAlpha() &&
+        decoded.config == Bitmap.Config.ARGB_8888 && decoded.colorSpace?.isSrgb == true
+    ) return decoded
+
     val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
     Canvas(out).drawBitmap(
         decoded,
-        Rect(left.roundToInt(), top.roundToInt(), (left + cropW * s).roundToInt(), (top + cropH * s).roundToInt()),
+        crop,
         Rect(0, 0, outW, outH),
         Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG),
     )

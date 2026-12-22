@@ -54,7 +54,7 @@ class TopShelfRepository(context: Context) {
     // Count even empty rows so package churn cannot grow this indefinitely.
     private val cache = ShelfCache<Entry>(budget.bytes) { entry ->
         1024L + entry.art?.recommendations.orEmpty().distinctBy { it.thumbnail }.sumOf {
-            it.thumbnail.byteCount.toLong() + it.glow.byteCount
+            it.thumbnail.byteCount.toLong() + (it.glow?.byteCount ?: 0)
         }
     }
     private val reads = ConcurrentHashMap<String, Mutex>()

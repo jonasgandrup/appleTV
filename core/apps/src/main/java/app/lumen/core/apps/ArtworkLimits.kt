@@ -1,6 +1,5 @@
 package app.lumen.core.apps
 
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
 // Four concurrent tiles can each have a poster and a thumbnail. Don't size
@@ -8,15 +7,36 @@ import java.io.InputStream
 internal const val MAX_ART_BYTES = 3 * 1024 * 1024
 
 internal fun InputStream.readArtwork(limit: Int = MAX_ART_BYTES): ByteArray? {
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    val result = ByteArrayOutputStream(DEFAULT_BUFFER_SIZE)
+    // Fill chunks directly. Growing a single output stream repeatedly copies
+    // all earlier bytes, and can reserve 4 MiB for a 3 MiB poster.
+    val chunks = ArrayList<ByteArray>()
+    var total = 0
+    var buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var used = 0
     while (true) {
-        val remaining = limit - result.size()
-        val count = read(buffer, 0, minOf(buffer.size, remaining + 1))
-        if (count < 0) return if (result.size() == 0) null else result.toByteArray()
+        val remaining = limit - total
+        val count = read(buffer, used, minOf(buffer.size - used, remaining + 1))
+        if (count < 0) break
         if (count == 0 || count > remaining) return null
-        result.write(buffer, 0, count)
+        total += count
+        used += count
+        if (used == buffer.size) {
+            chunks.add(buffer)
+            buffer = ByteArray(minOf(buffer.size * 2, 64 * 1024, limit - total + 1))
+            used = 0
+        }
     }
+    if (total == 0) return null
+    if (chunks.isEmpty()) return buffer.copyOf(used)
+    if (chunks.size == 1 && used == 0) return chunks.first()
+    val result = ByteArray(total)
+    var offset = 0
+    for (chunk in chunks) {
+        chunk.copyInto(result, offset)
+        offset += chunk.size
+    }
+    buffer.copyInto(result, offset, endIndex = used)
+    return result
 }
 
 // Limit the intermediate bitmap too. Sampling by crop width alone can

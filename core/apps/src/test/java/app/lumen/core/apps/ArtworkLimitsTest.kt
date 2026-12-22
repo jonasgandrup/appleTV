@@ -21,6 +21,22 @@ class ArtworkLimitsTest {
         assertEquals(67, stream.available())
     }
 
+    @Test fun joinsChunksAndChecksOneByteBeyondTheCap() {
+        for (size in listOf(8191, 8192, 8193, 24576, 57344, 122881, MAX_ART_BYTES)) {
+            val bytes = ByteArray(size) { (it * 31 + it / 257).toByte() }
+            assertArrayEquals(bytes, bytes.inputStream().readArtwork())
+            assertArrayEquals(bytes, bytes.inputStream().readArtwork(size))
+            assertNull(bytes.inputStream().readArtwork(size - 1))
+        }
+    }
+
+    @Test fun rejectsStalledReads() {
+        val stalled = object : ByteArrayInputStream(byteArrayOf(1)) {
+            override fun read(b: ByteArray, off: Int, len: Int) = 0
+        }
+        assertNull(stalled.readArtwork())
+    }
+
     @Test fun samplingPreservesOrdinaryArtAndBoundsExtremeDimensions() {
         assertEquals(1, artworkSample(1280, 720, 782, 440))
         assertEquals(4, artworkSample(3840, 2160, 782, 440))
