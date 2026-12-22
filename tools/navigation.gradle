@@ -1,0 +1,13 @@
+// The real Compose runtime uses android.os.Trace. Run the frame clock comparison
+// separately so normal tests and release builds do not need Robolectric.
+allprojects { project ->
+    if (project.path != ':feature:home') return
+    project.afterEvaluate {
+        project.android.sourceSets.test.java.srcDir(project.rootProject.file('tools/navigation'))
+        project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')
+        project.android.testOptions.unitTests.includeAndroidResources = true
+        project.tasks.withType(Test).configureEach {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        }
+    }
+}
