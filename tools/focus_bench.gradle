@@ -1,0 +1,11 @@
+// Run with -I tools/focus_bench.gradle. Keep repeated timing runs out of CI.
+allprojects { project ->
+    if (project.path != ':core:designsystem') return
+    project.afterEvaluate {
+        project.android.sourceSets.test.java.srcDir(project.rootProject.file('tools/focus'))
+        project.tasks.withType(Test).configureEach {
+            testLogging.showStandardStreams = true
+            outputs.upToDateWhen { false }
+        }
+    }
+}
