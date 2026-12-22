@@ -539,3 +539,89 @@ pooled rates were essentially unchanged. Treat the build as a candidate
 for physical testing. There is no demonstrated sustained FPS increase.
 For a real TV, use the paced four-move test in `tools/measure_vertical.py`
 and check the new stage breakdown in `tools/measure_dock.py` on both APKs.
+
+## Round 4 · Sharing the tile focus clock
+
+When a D-pad press transfers focus, the incoming tile grows while the
+outgoing tile shrinks. A fast reversal can also leave earlier tiles in
+motion. In Round 3 each tile started its own coroutine and cancellation
+path for its focus spring. Round 4 uses one frame callback for the active
+tiles on Home, stopping when the last one settles. Each tile still owns
+its progress, so a change only updates layers that read that tile.
+The clock uses Compose's float spring with the same damping, stiffness,
+initial lift and visibility threshold. At a reversal it samples the
+velocity at the last displayed position. An edge nudge is ignored if
+focus has left and returned between frames.
+
+### Controlled measurements
+
+Compare Round 3 (`614d9a7`) with Round 4 app code (`e640c2b`).
+Times are **microseconds of host execution per 12 focus changes**.
+Allocations are cumulative bytes allocated on that thread in the same
+burst. A callback is one subscription delivered on a simulated display
+tick. Several callbacks may run during a single tick.
+
+| Tap interval | Round 3 time | Round 4 time | Reduction | Round 3 bytes | Round 4 bytes | Reduction | Callbacks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 267 ms | 559.6 | 167.9 | 70.0% | 138,077 | 41,377 | 70.0% | 228 → 120 |
+| 83 ms | 405.4 | 66.8 | 83.5% | 166,484 | 22,537 | 86.5% | 169 → 64 |
+| 50 ms | 217.7 | 41.4 | 81.0% | 146,889 | 14,969 | 89.8% | 133 → 42 |
+
+Compare within a row. Shorter gaps provide fewer clock ticks per burst.
+This isolates the cost of advancing the focus animation, including
+scheduling and state writes. The largest elapsed saving is about 0.39 ms
+across a whole burst on this machine. Android input delivery, drawing,
+layout, other animations and actual frame presentation are outside this
+test. These percentages do not predict the launcher's FPS or total memory.
+
+The host used Linux x86-64 and JDK 17. Start on tile 1 with its spring
+settled. Move right twice and left twice, repeating that sequence three
+times. Inject the next move after 16, 5 or 3 ticks of a 60 Hz Compose
+frame clock. Give both versions another 15 ticks to settle. The original
+callback is preserved in the test sources. The harness delivers ticks
+synchronously and alternates implementation order on every batch.
+Each of five JVM runs uses 12 warm-up batches and 20 measured batches
+of 40 bursts per cadence and implementation. Take the median of the
+batch averages, then the median of the five runs. The shared clock
+was faster in all five run medians at every cadence.
+
+Run the following command five times. Each FOCUS line gives the gap in
+ticks, batch index, shared-clock flag, ns, allocated bytes and delivered
+callbacks per burst. The TRACE test compares the first four moves at
+each cadence, including all three tile positions on each tick.
+
+```sh
+./gradlew --max-workers=2 -I tools/focus_bench.gradle :core:designsystem:testDebugUnitTest --tests '*FocusBench'
+./gradlew --max-workers=2 -I tools/focus_bench.gradle :core:designsystem:testDebugUnitTest --tests '*FocusTrace'
+```
+
+Unit tests compare the spring position against the original at 30, 50,
+60 and 120 Hz, with animation speed settings of 0, 0.5, 1 and 2 times
+the default duration. A separate 500-tick test covers dropped frames,
+irregular intervals and multiple changes between ticks across six tiles.
+All 3,000 comparisons in that test matched within 0.00001 on the
+0–1 progress scale. The tests also check cancellation, idle frames,
+same-frame reversals and stale edge nudges.
+
+### Release checks
+
+The R8 APK installed in place on the 1280 × 720 Android TV 14 x86
+emulator, using the same local debug certificate as Round 3. The first
+launch lacked Continue Watching. Android closed the next attempt after
+an input dispatch timeout with no focused window. These attempts did
+not produce comparable measurements. The cause of the timeout was
+not isolated. The same symptom occurred during Round 2 testing.
+
+On retry, the six test programs were available. Up from the grid restored
+the second program. Back returned to the first dock tile. Separate
+12-tap horizontal and vertical bursts both ended on that tile.
+Captures from the emulator console differed from the Round 3 Android
+screenshots by at most 2 levels per RGB channel outside the clock.
+A subsequent visit to Continue Watching correctly returned to the
+second program. After selecting the first program again to match the
+reference route, Android screencap reproduced all six Round 3 views
+pixel for pixel outside the clock and its shadow. The four views
+without a clock matched across the entire screen.
+
+This is a functional check. There was no
+paired FPS measurement or physical TV test in this round.
