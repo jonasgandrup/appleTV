@@ -172,6 +172,11 @@ internal fun rememberShelfArt(
             .collectLatest { app ->
                 art.value = app?.let(viewModel::cachedShelfArt)
                 if (app == null) return@collectLatest
+                if (art.value == null) {
+                    // On a cold start this row is already being read. Show it as it lands.
+                    viewModel.awaitWarmShelf(app)
+                    art.value = viewModel.cachedShelfArt(app)
+                }
                 delay(SHELF_ART_SETTLE_MS)
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                 if (art.value != null) ui.awaitIdleForRefresh()

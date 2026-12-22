@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.system.HomeOverride
@@ -77,6 +78,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showLauncher(container: AppContainer) {
+        // On a cold start onStart can come before there's a container to tell.
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) container.onShown()
         setContent { LumenApp(container, homePresses, panelRequests, window) }
     }
 

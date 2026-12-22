@@ -39,11 +39,11 @@ internal const val SETTINGS_FOCUS_KEY = "settings"
 @Composable
 internal fun ContinueWatchingRefresh(
     viewModel: HomeViewModel,
-    allApps: List<AppInfo>,
-    removedPrograms: Map<String, String>,
+    state: HomeUiState,
     ui: HomeScreenState,
 ) {
-    val tvAppPackages = remember(allApps) { allApps.filter { it.isTvApp }.map { it.packageName } }
+    val removedPrograms = state.settings.removedPrograms
+    val tvAppPackages = remember(state.allApps) { state.tvPackages }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(tvAppPackages, removedPrograms, ui) {
         readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsWatchNext }, CONTINUE_RECHECK_MS) {

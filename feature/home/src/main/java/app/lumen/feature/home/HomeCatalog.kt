@@ -41,6 +41,8 @@ data class HomeUiState(
     val settings: LauncherSettings = LauncherSettings(),
     internal val appByPackage: Map<String, AppInfo> = allApps.associateBy { it.packageName },
 ) {
+    /** The apps that can publish programs, for Continue Watching. */
+    val tvPackages: List<String> get() = allApps.filter { it.isTvApp }.map { it.packageName }
 
     fun folderOf(app: AppInfo): HomeItem.Folder? =
         grid.filterIsInstance<HomeItem.Folder>().firstOrNull { folder -> folder.apps.any { it.packageName == app.packageName } }

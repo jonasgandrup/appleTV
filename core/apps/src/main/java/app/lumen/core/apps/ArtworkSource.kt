@@ -50,6 +50,9 @@ internal class ArtworkSource(private val context: Context) {
             connection.connectTimeout = NETWORK_TIMEOUT_MS
             connection.readTimeout = NETWORK_TIMEOUT_MS
             connection.useCaches = true
+            // Apps publish a new address for a new picture. One already on this TV is shown
+            // without asking the network again, which right after a boot isn't up yet anyway.
+            connection.setRequestProperty("Cache-Control", "max-stale=$MAX_STALE_SECONDS")
             val bytes = connection.inputStream.use { it.readArtwork() } ?: return null
             if (!reportedHit.get() && disk != null && disk.hitCount > 0 && reportedHit.compareAndSet(false, true)) {
                 Log.d(TAG, "First cache hit after ${disk.networkCount} network requests")
@@ -64,5 +67,6 @@ internal class ArtworkSource(private val context: Context) {
         const val TAG = "ArtworkSource"
         const val CACHE_BYTES = 24L * 1024 * 1024
         const val NETWORK_TIMEOUT_MS = 4_000
+        const val MAX_STALE_SECONDS = 7 * 24 * 60 * 60
     }
 }

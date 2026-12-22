@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -62,6 +63,14 @@ class AppContainer(context: Context, private val scope: CoroutineScope) {
 
     init {
         scope.launch(Dispatchers.IO) { profiler }
+        scope.launch {
+            val ready = home.first { !it.loading }
+            topShelf.warmUp(
+                first = ready.favorites.firstOrNull()?.packageName?.takeIf { ready.settings.ambientBackdrop },
+                packageNames = ready.tvPackages,
+                scope = this,
+            )
+        }
     }
 
     // SoundPool creation and WAV generation can both block. Build once on IO
@@ -89,12 +98,19 @@ class AppContainer(context: Context, private val scope: CoroutineScope) {
      */
     fun onHidden(asleep: Boolean) {
         releaseRows?.cancel()
-        if (asleep) return
-        releaseRows = scope.launch {
-            delay(ROWS_KEPT_WHILE_HIDDEN_MS)
-            // Some TVs deliver onStop before PowerManager reports standby.
-            if (power.isInteractive) topShelf.releaseRows()
-        }
+        if (!asleep) releaseRows = releaseRowsLater()
+    }
+
+    private fun releaseRowsLater() = scope.launch {
+        delay(ROWS_KEPT_WHILE_HIDDEN_MS)
+        // Some TVs deliver onStop before PowerManager reports standby.
+        if (power.isInteractive) topShelf.releaseRows()
+    }
+
+    init {
+        // Android can restart this process for its Home Button service while a film plays, with no home
+        // screen to follow. Set before anyone can see this container, so onShown always comes after it.
+        releaseRows = releaseRowsLater()
     }
 
     fun onShown() {

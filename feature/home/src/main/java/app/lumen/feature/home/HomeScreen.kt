@@ -148,7 +148,7 @@ fun HomeScreen(
         viewModel.saveArrangement(newDock, newGrid)
     }
 
-    ContinueWatchingRefresh(viewModel, state.allApps, state.settings.removedPrograms, ui)
+    ContinueWatchingRefresh(viewModel, state, ui)
     ShelfPrefetch(viewModel, ui, state.favorites, enabled = state.settings.ambientBackdrop)
     HomeFocusEffects(
         ui = ui,

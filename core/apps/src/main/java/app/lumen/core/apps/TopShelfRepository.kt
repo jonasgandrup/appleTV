@@ -10,11 +10,14 @@ import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -59,6 +62,9 @@ class TopShelfRepository(context: Context) {
     }
     private val reads = ConcurrentHashMap<String, Mutex>()
     private val continuing = MutableStateFlow<List<UpNextItem>>(emptyList())
+    // Home asks for this list a moment after a cold start already has. Its turn then
+    // finds the posters loaded, instead of fetching them all a second time.
+    private val continuingRead = Mutex()
     val continueWatching = continuing.asStateFlow()
 
     /** Programs the user removed, and where they were in each then. See [removeProgram]. */
@@ -121,6 +127,25 @@ class TopShelfRepository(context: Context) {
      * Skip already known rows, including providers that publish nothing. */
     fun previewKnown(packageName: String): Boolean = cache[packageName]?.art != null ||
         cache.fresh(packageName)?.let { SystemClock.elapsedRealtime() < it.staleAt } == true
+
+    /** The row a cold start is reading, and for which app. Holds no artwork. */
+    private class Warm(val packageName: String, val read: Job)
+    @Volatile private var warm: Warm? = null
+
+    /**
+     * Reads what Home shows first as soon as the process starts: [first]'s row, then Continue Watching
+     * for [packageNames]. All of it is on this TV already, so it can be ready as the first tiles are
+     * drawn, where waiting for Home to settle left the stage empty for the first second or two.
+     */
+    suspend fun warmUp(first: String?, packageNames: List<String>, scope: CoroutineScope) {
+        if (first != null) warm = Warm(first, scope.launch { load(first) })
+        refreshContinueWatching(packageNames)
+    }
+
+    /** Returns once a row that [warmUp] began for [packageName] is in the cache; at once when there's none. */
+    suspend fun awaitWarmUp(packageName: String) {
+        warm?.takeIf { it.packageName == packageName }?.read?.join()
+    }
 
     suspend fun prefetch(packageName: String) {
         if (previewKnown(packageName)) return
@@ -194,10 +219,13 @@ class TopShelfRepository(context: Context) {
      * merely suggests or has on a watchlist stay out. Anything that didn't change since last time isn't
      * fetched again.
      */
-    suspend fun refreshContinueWatching(packageNames: List<String>): Boolean = withContext(Dispatchers.IO) {
+    suspend fun refreshContinueWatching(packageNames: List<String>): Boolean =
+        continuingRead.withLock { withContext(Dispatchers.IO) { readContinueWatching(packageNames) } }
+
+    private suspend fun readContinueWatching(packageNames: List<String>): Boolean {
         if (!hasPermission) {
             continuing.value = emptyList()
-            return@withContext false
+            return false
         }
         observers.value
         val previous = continuing.value
@@ -211,10 +239,10 @@ class TopShelfRepository(context: Context) {
         if (previous.size == programs.size && previous.indices.all { i ->
                 previous[i].packageName == programs[i].first && previous[i].program == programs[i].second
             }
-        ) return@withContext complete
+        ) return complete
         val items = artwork.load(programs, previous, large = false)
         // A removal during a download always wins.
-        continuing.compareAndSet(previous, items.filterNotNull()) && complete &&
+        return continuing.compareAndSet(previous, items.filterNotNull()) && complete &&
             items.indices.all { items[it]?.program == programs[it].second }
     }
 
