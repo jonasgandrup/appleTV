@@ -85,6 +85,7 @@ internal fun Hero(
     // layouts measured, but only place the rows participating in the fade.
     var rows by remember { mutableStateOf(listOfNotNull(wanted)) }
     var shown by remember { mutableStateOf(wanted?.packageName) }
+    var cleared by remember { mutableStateOf(wanted == null) }
     var visited by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(wanted) {
         if (shown != wanted?.packageName) {
@@ -94,10 +95,12 @@ internal fun Hero(
         // A visited strip has a saved scroll position. Drop it on departure so
         // returning to this app always starts with its first recommendation.
         val next = wanted?.packageName
-        rows = if (wanted == null) emptyList() else {
-            val retained = rows.filterNot { it.packageName == next || it.packageName == visited }
-            (retained + wanted).takeLast(1 + previewNeighbors)
-        }
+        // Crossing an app with no shelf should not tear down the previous
+        // lazy row. Keep only unvisited neighbors, unplaced and unfocusable.
+        val retained = rows.filterNot { it.packageName == next || it.packageName == visited }
+        rows = if (wanted == null) retained.takeLast(previewNeighbors)
+            else (retained + wanted).takeLast(1 + previewNeighbors)
+        cleared = wanted == null
         if (visited != next) visited = null
         shown = next
     }
@@ -106,8 +109,14 @@ internal fun Hero(
             val pkg = target.packageName
             val active = shown == pkg
             val opacity = remember { Animatable(0f) }
-            LaunchedEffect(active) {
-                opacity.animateTo(if (active) 1f else 0f, tween(if (active) 175 else 90))
+            LaunchedEffect(active, cleared) {
+                // A slow frame can outlast the 90 ms departure. Reset hidden
+                // rows so the next arrival still starts fully transparent.
+                if (cleared) {
+                    if (opacity.value != 0f) opacity.snapTo(0f)
+                } else if (active || opacity.value != 0f) {
+                    opacity.animateTo(if (active) 1f else 0f, tween(if (active) 175 else 90))
+                }
             }
             val first = remember { FocusRequester() }
             val placed = remember { derivedStateOf { opacity.value > 0f } }
@@ -120,14 +129,14 @@ internal fun Hero(
                     visited = pkg
                     onRecommendationFocused(it)
                 },
-                canFocus = { pkg == focused.value?.packageName },
+                canFocus = { !cleared && pkg == focused.value?.packageName },
                 tileWidth = LumenDimens.ShelfRowTileWidth,
                 tileHeight = LumenDimens.ShelfRowTileHeight,
                 focusScale = SHELF_ROW_FOCUS_SCALE,
                 cacheRow = true,
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
                     .offset(y = LumenDimens.SafeVertical - 6.dp)
-                    .stageVisibility(opacity.asState(), placed),
+                    .stageVisibility(opacity.asState(), placed, hidden = cleared),
             )
         }
     }
