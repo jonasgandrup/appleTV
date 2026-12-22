@@ -482,9 +482,53 @@ def measure_catalog(out, trials=5):
     print(f"Catalog on {out.name}: drew {drew} ms, restored {restored} ms")
 
 
-def measure_boots(out, trials=3):
+def timed_launch(name, wait):
+    """Launch from a stopped process. Returns what it logged and how long each stage took."""
+    shell(f"am force-stop {APP}; sleep 1")
+    shell(f"log -t AtriumStartup {name}")
+    result = shell(f"am start -W -n {APP}/.MainActivity")
+    time.sleep(wait)
+    log = shell("logcat -d -v epoch -s AtriumStartup:I ActivityTaskManager:I ActivityManager:I "
+                "AtriumFixture:I AppRepository:I")
+    tiles = re.search(r"(?:Restored|Drew) \d+ .*tiles in (\d+) ms", log.rpartition(name)[2])
+    return result + "\n" + log, {
+        "first_display": cold_start_ms(result), "fully_drawn": fully_drawn_ms(log, name),
+        "continue_watching": poster_times(log, name), "tiles": int(tiles[1]) if tiles else None}
+
+
+def measure_slow(out, trials=7):
+    """Launch with the whole emulator held to 0.7 of one host core.
+
+    A Chromecast's four small cores together do roughly that much. This is a stand-in for a
+    slow processor, not a model of that device: drawing also runs on this CPU here.
+    """
+    require_emulator()
+    group = "/sys/fs/cgroup/atrium"
+    pids = subprocess.check_output(["pgrep", "-f", "qemu-system"], text=True).split()
+
+    def root(command):
+        subprocess.run(["sudo", "sh", "-c", command], check=True)
+
+    root(f"mkdir -p {group}; " + "; ".join(f"echo {pid} > {group}/cgroup.procs" for pid in pids))
+    results = []
+    try:
+        root(f"echo '7000 10000' > {group}/cpu.max")
+        for trial in range(1, trials + 1):
+            log, times = timed_launch(f"slow-{out.name}-{trial}", 10)
+            (out / f"slow-{trial}.txt").write_text(log)
+            results.append(times)
+            print(f"Slow launch {trial} on {out.name}: {times}")
+    finally:
+        root(f"echo max > {group}/cpu.max")
+    (out / "slow.json").write_text(json.dumps(results))
+
+
+def measure_boots(out, trials=5):
     """Launch once after each real restart, when nothing Atrium needs is in memory yet."""
     require_emulator()
+    # The functional checks before this remove a program from only one build.
+    shell(f"pm clear {APP}; pm grant {APP} {LISTINGS}; am start -W -n {APP}/.MainActivity; sleep 6; "
+          f"am force-stop {APP}")
     # A restart empties the crash log.
     (out / "crashes.txt").write_text(shell("logcat -b crash -d"))
     results = []
@@ -504,15 +548,9 @@ def measure_boots(out, trials=3):
         time.sleep(20)
         # Android may already have started Atrium. That launch would not be a cold one.
         running = shell(f"pidof {APP} || true")
-        marker = f"boot-{out.name}-{trial}"
-        shell(f"am force-stop {APP}; log -t AtriumStartup {marker}")
-        result = shell(f"am start -W -n {APP}/.MainActivity")
-        time.sleep(5)
-        log = shell("logcat -d -v epoch -s AtriumStartup:I ActivityTaskManager:I ActivityManager:I "
-                    "AtriumFixture:I AppRepository:I")
-        (out / f"boot-{trial}.txt").write_text(result + "\n" + log)
-        results.append({"first_display": cold_start_ms(result), "fully_drawn": fully_drawn_ms(log, marker),
-                        "continue_watching": poster_times(log, marker), "was_running": bool(running)})
+        log, times = timed_launch(f"boot-{out.name}-{trial}", 5)
+        (out / f"boot-{trial}.txt").write_text(log)
+        results.append({**times, "was_running": bool(running)})
         print(f"Boot {trial} on {out.name}: {results[-1]}")
     (out / "boots.json").write_text(json.dumps(results))
 
@@ -577,6 +615,7 @@ def benchmark(label, apk):
         measure_launches(out)
         measure_content(out)
         measure_catalog(out)
+        measure_slow(out)
         shell(f"am start -W -n {APP}/.MainActivity")
         time.sleep(5)
         check_focus()
