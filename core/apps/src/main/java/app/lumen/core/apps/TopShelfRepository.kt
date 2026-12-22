@@ -119,12 +119,13 @@ class TopShelfRepository(context: Context) {
 
     /** Only the first two posters and the edge of a third fit above the dock.
      * Skip already known rows, including providers that publish nothing. */
+    fun previewKnown(packageName: String): Boolean = cache[packageName]?.art != null ||
+        cache.fresh(packageName)?.let { SystemClock.elapsedRealtime() < it.staleAt } == true
+
     suspend fun prefetch(packageName: String) {
-        fun known(): Boolean = cache[packageName]?.art != null ||
-            cache.fresh(packageName)?.let { SystemClock.elapsedRealtime() < it.staleAt } == true
-        if (known()) return
+        if (previewKnown(packageName)) return
         reads.getOrPut(packageName) { Mutex() }.withLock {
-            if (!known()) readShelf(packageName, previewOnly = true)
+            if (!previewKnown(packageName)) readShelf(packageName, previewOnly = true)
         }
     }
 

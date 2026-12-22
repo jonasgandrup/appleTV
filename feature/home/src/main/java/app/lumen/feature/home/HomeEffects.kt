@@ -282,7 +282,8 @@ internal fun ShelfPrefetch(viewModel: HomeViewModel, ui: HomeScreenState, apps: 
                     // Leave room for the visible row in the artwork cache.
                     for (next in shelfOrder(apps.size, index, direction).take(viewModel.previewNeighbors)) {
                         val app = apps[next]
-                        if (viewModel.cachedShelfArt(app) != null) continue
+                        // Avoid waking up on successive frames for a known empty row.
+                        if (viewModel.shelfPreviewKnown(app)) continue
                         awaitHomeFrames(view.display?.refreshRate ?: 60f)
                         ui.awaitIdleForRefresh()
                         viewModel.prefetchShelf(app)

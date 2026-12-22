@@ -135,6 +135,7 @@ private class LiquidGlassNode(
     private var warming = false
     private var outsideWindow = false
     private var fadingLayer: GlassLayer? = null
+    private var olderDock: GlassLayer? = null
 
     /** Store the inputs alongside each recording so reversing a fade can reuse both layers. */
     private inner class GlassLayer {
@@ -150,6 +151,9 @@ private class LiquidGlassNode(
         fun matches(shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) =
             recordedShape === shape && this.image === image && hasShadow == shadow &&
                 (image == null || (recordedOrigin == origin && recordedWindow == window))
+
+        fun canKeepDock(shape: GlassShape) = image != null && recordedShape === shape &&
+            recordedOrigin == origin && recordedWindow == window && !hasShadow
 
         fun record(scope: ContentDrawScope, shape: GlassShape, image: ImageBitmap?, shadow: Boolean = !clear) {
             if (matches(shape, image, shadow)) return
@@ -183,6 +187,8 @@ private class LiquidGlassNode(
         val graphics = requireGraphicsContext()
         layer?.graphics?.let(graphics::releaseGraphicsLayer)
         fadingLayer?.graphics?.let(graphics::releaseGraphicsLayer)
+        olderDock?.graphics?.let(graphics::releaseGraphicsLayer)
+        olderDock = null
         movingLens?.let(graphics::releaseGraphicsLayer)
         movingLens = null
         dock = null
@@ -287,11 +293,33 @@ private class LiquidGlassNode(
             current.graphics.alpha = fade
             drawLayer(current.graphics)
         } else {
-            layer.record(this, shape, backdrop)
-            layer.graphics.alpha = 1f
-            drawLayer(layer.graphics)
+            val resting = if (opaqueDock && backdrop != null) {
+                restingDock(layer, shape, backdrop)
+            } else layer
+            resting.record(this, shape, backdrop)
+            resting.graphics.alpha = 1f
+            drawLayer(resting.graphics)
         }
         drawContent()
+    }
+
+    // A stationary dock on Android 13+ uses a full-resolution lens. Keep
+    // both neighbors so a reversal can reuse the exact recorded shader and
+    // rim. Leave large surfaces on the single-layer path (at most two extra
+    // 2 MiB RGBA buffers). Never retain a scrolling position as a new entry.
+    private fun restingDock(current: GlassLayer, shape: GlassShape, image: ImageBitmap): GlassLayer {
+        if (current.matches(shape, image) || !current.canKeepDock(shape) ||
+            shape.size.width * shape.size.height > 512 * 1024
+        ) return current
+        val recent = fadingLayer
+        val next = when {
+            recent == null -> GlassLayer()
+            recent.matches(shape, image) -> recent
+            else -> (olderDock ?: GlassLayer()).also { olderDock = recent }
+        }
+        fadingLayer = current
+        layer = next
+        return next
     }
 
     private fun DrawScope.drawDockFrame(shape: GlassShape, image: ImageBitmap) {

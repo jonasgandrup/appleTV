@@ -22,6 +22,22 @@ fun provideTileFocusClock(): ProvidedValue<*> {
     return LocalTileFocusClock provides remember(scope) { TileFocusClock(scope) }
 }
 
+private const val INITIAL_LIFT = 0.14f
+
+/** Each clock owns its spring. The spec has mutable simulation state, so
+ * only share it between tiles on this clock's UI thread. */
+internal class FocusSpringTiming {
+    val spec = FloatSpringSpec(dampingRatio = 0.85f, stiffness = 1350f, visibilityThreshold = 0.025f)
+    private val lift = spec.getDurationNanos(INITIAL_LIFT, 1f, 0f)
+    private val release = spec.getDurationNanos(1f, 0f, 0f)
+
+    fun duration(from: Float, target: Float, velocity: Float): Long = when {
+        velocity == 0f && from == INITIAL_LIFT && target == 1f -> lift
+        velocity == 0f && from == 1f && target == 0f -> release
+        else -> spec.getDurationNanos(from, target, velocity)
+    }
+}
+
 /** Only the progress is observed, by layer properties and the caption. */
 internal class TileFocus {
     val progress = mutableFloatStateOf(0f)
@@ -37,21 +53,21 @@ internal class TileFocus {
 
     fun stillFocused(token: Int) = target == 1f && generation == token
 
-    fun retarget(gained: Boolean, spring: FloatSpringSpec): Boolean {
+    fun retarget(gained: Boolean, timing: FocusSpringTiming): Boolean {
         val next = if (gained) 1f else 0f
         if (next == target) return false
         // Keep the velocity at the last displayed position on a reversal.
         // Uninterrupted springs never need to evaluate the velocity.
         if (start != Long.MIN_VALUE) {
-            velocity = spring.getVelocityFromNanos(elapsed, from, target, velocity)
+            velocity = timing.spec.getVelocityFromNanos(elapsed, from, target, velocity)
             start = lastFrame
         }
         target = next
         generation++
-        if (gained && progress.floatValue == 0f) progress.floatValue = 0.14f
+        if (gained && progress.floatValue == 0f) progress.floatValue = INITIAL_LIFT
         from = progress.floatValue
         elapsed = 0L
-        duration = spring.getDurationNanos(from, target, velocity)
+        duration = timing.duration(from, target, velocity)
         return true
     }
 
@@ -72,12 +88,12 @@ internal class TileFocus {
 
 /** Main-thread only. The active list holds no views, artwork or tile callbacks. */
 internal class TileFocusClock(private val scope: CoroutineScope) {
-    private val spring = FloatSpringSpec(dampingRatio = 0.85f, stiffness = 1350f, visibilityThreshold = 0.025f)
+    private val timing = FocusSpringTiming()
     private val active = ArrayList<TileFocus>(4)
     private var running = false
 
     fun change(tile: TileFocus, gained: Boolean): Boolean {
-        if (!tile.retarget(gained, spring)) return false
+        if (!tile.retarget(gained, timing)) return false
         if (tile !in active) active.add(tile)
         if (!running) {
             running = true
@@ -86,7 +102,7 @@ internal class TileFocusClock(private val scope: CoroutineScope) {
                 val advance: (Long) -> Unit = { time ->
                     val scale = durationScale?.scaleFactor ?: 1f
                     for (i in active.lastIndex downTo 0) {
-                        if (!active[i].advance(time, scale, spring)) active.removeAt(i)
+                        if (!active[i].advance(time, scale, timing.spec)) active.removeAt(i)
                     }
                 }
                 try {

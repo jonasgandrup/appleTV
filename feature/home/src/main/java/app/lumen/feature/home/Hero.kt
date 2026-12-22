@@ -304,8 +304,10 @@ internal fun Backdrop(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, ui, blend) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            snapshotFlow { ui.browsingBelow && frost.background != null }.first { it }
-            blend.prepareBrowse()
+            snapshotFlow {
+                (ui.browsingBelow && frost.background != null) || (frost.previous != null && frost.image != null)
+            }.first { it }
+            blend.prepareFrames()
         }
     }
     // Keep the visible images for instant wake. Release off-screen stages
