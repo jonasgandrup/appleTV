@@ -325,6 +325,17 @@ def fully_drawn_ms(log, marker):
     return int(match[1] or 0) * 1000 + int(match[2]) if match else None
 
 
+def poster_times(log, marker):
+    """When the launcher opened its first and last poster, in ms after launch. Costs the launch nothing."""
+    _, found, window = log.rpartition(marker)
+    if not found:
+        return None
+    started = re.findall(r"^\s*(\d+\.\d+)", log[:log.rindex(marker)], re.M)[-1]
+    times = [round((float(t) - float(started)) * 1000)
+             for t in re.findall(r"^\s*(\d+\.\d+).*Poster read", window, re.M)]
+    return [min(times), max(times), len(times)] if times else None
+
+
 def require_emulator():
     # Developers also import the individual benchmarks. On Android 14 a
     # force-stop removes Atrium Home Button from enabled accessibility services.
@@ -335,7 +346,7 @@ def require_emulator():
 def measure_launches(out):
     """Repeat process-cold starts with permissions granted and disk caches warm."""
     require_emulator()
-    starts, ready = [], []
+    starts, ready, posters = [], [], []
     for trial in range(1, 6):
         marker = f"launch-{out.name}-{trial}"
         shell(f"am force-stop {APP}; log -t AtriumStartup {marker}")
@@ -343,6 +354,9 @@ def measure_launches(out):
         time.sleep(3)
         check_focus()
         log = shell("logcat -d -s AtriumStartup:I ActivityTaskManager:I ActivityManager:I")
+        opened = poster_times(shell("logcat -d -v epoch -s AtriumStartup:I AtriumFixture:I"), marker)
+        if opened:
+            posters.append(opened)
         elapsed = cold_start_ms(result)
         drawn = fully_drawn_ms(log, marker) if elapsed else None
         (out / f"launch-{trial}.txt").write_text(result + "\n" + log.rpartition(marker)[2])
@@ -353,6 +367,7 @@ def measure_launches(out):
             starts.append(elapsed)
         if drawn is not None:
             ready.append(drawn)
+    (out / "posters.json").write_text(json.dumps(posters))
     with (out / "summary.md").open("a") as summary:
         print("\nProcess-cold launches after granting TV listings. Disk caches are warm.", file=summary)
         for label, values in (("First display", starts), ("Fully drawn", ready)):
@@ -449,7 +464,7 @@ def measure_catalog(out, trials=5):
     log = ""
     for _ in range(trials):
         # The store is written two seconds after a scan. The second launch reads it.
-        shell(f"su 0 rm -f /data/data/{APP}/cache/tiles; am start -W -n {APP}/.MainActivity; sleep 5; "
+        shell(f"pm clear --cache-only {APP}; am start -W -n {APP}/.MainActivity; sleep 5; "
               f"am force-stop {APP}; am start -W -n {APP}/.MainActivity; sleep 3; am force-stop {APP}")
         log = shell("logcat -d -s AppRepository:I").rpartition(marker)[2]
         if "tiles in" not in log:

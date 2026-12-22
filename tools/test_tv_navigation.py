@@ -58,6 +58,19 @@ class ContentTimesTest(unittest.TestCase):
         self.assertEqual({"tile": 8.0, "still": 5.0}, content_times(5_000_000, samples))
 
 
+class PosterTimesTest(unittest.TestCase):
+    def test_uses_only_the_opens_after_its_own_launch(self):
+        from tv_navigation import poster_times
+        log = """ 100.000  1  1 I AtriumStartup: launch-x-1
+ 100.500  2  2 I AtriumFixture: Poster read 1
+ 200.000  3  3 I AtriumStartup: launch-x-2
+ 200.750  4  4 I AtriumFixture: Poster read 1
+ 201.900  4  4 I AtriumFixture: Poster read 2
+"""
+        self.assertEqual([750, 1900, 2], poster_times(log, "launch-x-2"))
+        self.assertIsNone(poster_times(log, "launch-x-3"))
+
+
 class FrameTimesTest(unittest.TestCase):
     def test_selects_unflagged_completed_frames_by_column_name(self):
         dump = """Stats since: 345ns

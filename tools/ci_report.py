@@ -19,7 +19,7 @@ def report(directory):
     logs = [p.read_text() for p in sorted(directory.glob("launch-*.txt"))]
     result["first_display_ms"] = [t for t in map(cold_start_ms, logs) if t]
     result["fully_drawn_ms"] = [t for t in (fully_drawn_ms("trial" + log, "trial") for log in logs) if t]
-    for name in ("content", "catalog"):
+    for name in ("content", "catalog", "posters"):
         path = directory / f"{name}.json"
         if path.exists():
             result[name] = json.loads(path.read_text())
