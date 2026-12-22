@@ -947,3 +947,129 @@ sets. The two compiler modes produced different numbers of presentation
 intervals per route, so the combined percentage can exceed either
 individual change. This single extra run does not establish a compiler
 benefit. Test on a physical TV before extrapolating these figures.
+
+## Round 7 · Horizontal dock navigation
+
+### Changes in c0e978b and f9e6d61
+
+- On Android 13 and later, keep up to three recordings of the opaque
+  dock at rest. A return to a nearby app can use its original full-size
+  lens and rim. Reuse requires the same image, shape, shadow, window and
+  origin. The moving lens still follows the original path. Docks larger
+  than 524,288 pixels skip the extra recordings. The two additional
+  RGBA surfaces can cost up to 4 MiB of pixels combined, excluding
+  driver overhead. Detaching the node releases all three layers.
+- Share the 24 existing 160 × 90 backdrop buffers across horizontal
+  and vertical motion. They can now be allocated on the first horizontal
+  fade. A hit requires both images in order and the exact Android paint
+  alpha. Weak keys allow old artwork to leave memory. Each horizontal
+  pair gets up to six weights. A vertical pair can use all 24. The ring
+  still handles overflow and overlapping three-image fades. The compact
+  mesh path for sustained missed frames is unchanged.
+- Calculate the standard lift and release durations once per focus clock.
+  Interruptions still use the instantaneous position and velocity. A
+  fresh preview known to be empty skips speculative frame waits. The
+  repository checks freshness again before starting any actual read.
+- Keep unvisited preview rows when crossing apps with no recommendations.
+  Use the existing limit of one or two neighbors. At the end of the
+  original 90 ms departure, hide the rows, reset opacity and disable
+  focus. Drop a visited row on departure to preserve its scroll reset.
+- Tile sizes, spring constants, animation durations, opacity curves,
+  resolution, shadows and D-pad routing are unchanged.
+
+### Repeated fades in isolation
+
+Run this command three times. Each timed test alternates the order of
+the two renderers at random and takes a median over 15 warm trials.
+The table reports the median of the three results for each renderer.
+
+```sh
+./gradlew -I tools/navigation.gradle :feature:home:testDebugUnitTest \
+  --tests '*StageBlendTest*' --rerun
+```
+
+| Simulated clock | Hits including cold trip | Redraw | Reuse enabled | Less time |
+|---|---:|---:|---:|---:|
+| 30 Hz | 32/48 | 19,114 ns | 304 ns | 98.4% |
+| 50 Hz | 48/84 | 8,139 ns | 922 ns | 88.7% |
+| 60 Hz | 48/96 | 9,219 ns | 2,486 ns | 73.0% |
+| 120 Hz | 48/204 | 9,581 ns | 6,272 ns | 34.5% |
+
+Each trip crosses three apps and returns to the first, using four
+ordered transitions. The test replays the 145 ms dock tween and checks
+every intermediate bitmap against an uncached render. Another 900 draws
+cover source changes, overlap, overflow and the last two submitted images.
+These native bitmap operations run on the host under Robolectric. At
+60 Hz they save about 0.007 ms per warm frame. They exclude upload,
+composition and presentation. Irregular cadence, new art or a switch
+to the mesh can greatly reduce the benefit.
+
+### Measuring actual presentation
+
+Compare release APKs from `dd41a47` and `f9e6d61` on the same Android TV
+14 x86 emulator at 1280 × 720 with CPU emulation, SwiftShader and no KVM.
+Install in order 6, 7, 7, 6. Use Android's `verify` compiler filter
+after each install. Start on the first app with Continue Watching visible.
+Run the following commands in order for the first two blocks and in
+reverse order for the last two. Each direction has its own unmeasured
+warm-up. Each measured pass sends twelve taps in one shell command.
+
+```sh
+python3 tools/measure_dock.py emulator-5554 --rapid --runs 4
+python3 tools/measure_dock.py emulator-5554 --rapid-vertical --runs 2
+```
+
+Pooled FPS divides the number of within-pass presentation gaps by their
+total duration in seconds. Long stalls stay in the data. Android's jank
+counter and first late timestamps come from the app's separate HWUI
+timelines. A presentation gap and a rendered frame can have different
+counts.
+
+| Horizontal, eight passes each | Round 6 | Round 7 |
+|---|---:|---:|
+| Pooled displayed FPS | 3.44 | 4.79 |
+| Median pass FPS | 3.66 | 4.75 |
+| Presentation gaps | 199 | 209 |
+| Median gap | 232.5 ms | 192.9 ms |
+| 95th percentile gap | 633.6 ms | 398.7 ms |
+| Median interval before input | 214.0 ms | 142.3 ms |
+| Median UI interval | 85.8 ms | 48.7 ms |
+| Median render handoff to completion | 52.6 ms | 58.0 ms |
+| Late at input | 146/197 | 150/212 |
+| Android jank | 197/197 | 212/212 |
+
+Horizontal FPS improved 39.3% overall and 29.6% by median pass.
+The first comparison went from 3.13 to 4.39 FPS (+40.2%). In the
+reverse order Round 7 delivered 5.25 FPS and Round 6 delivered 3.82
+(+37.4% for Round 7). The 95th percentile gap fell 37.1%. Changes use
+unrounded values. This result compares fresh measurements of both
+builds. Round 6 measured 3.94 horizontal FPS in its earlier session.
+
+The median UI interval fell 43.2%, while median render handoff through
+completion rose 10.1%. All 212 horizontal frames still missed their
+deadlines. On Round 7 the first late timestamp occurred by input on
+150 frames, by traversal start on 34 more, by the render queue on two
+more, during render setup on five, by buffer swap on 18 and by frame
+completion on three. The large variation before input and the software
+emulation prevent attributing the full change to the code. A physical
+Chromecast was unavailable.
+
+Vertical FPS stayed at 5.03 over four passes per release. The vertical
+95th percentile gap rose from 392.0 to 401.7 ms. Android flagged
+108/109 vertical frames on Round 6 and 106/106 on Round 7. Across the
+two routes pooled FPS went from 3.86 to 4.87. This combined result
+weights horizontal navigation more heavily than the previous round.
+
+Nine settled 1280 × 720 screenshots matched pixel for pixel outside
+the clock and its shadow (x 1080–1279, y 0–109). The route covered the
+first three apps, a return to the first, Continue Watching, the next
+program, the app grid, restored program focus and Back. Screenshots
+cover settled states only. The spring tests cover rapid reversals,
+dropped frames and animation speed changes separately.
+
+An additional D-pad check on the new build moved from an app with
+recommendations to one without. Up focused the clock. Down restored
+the third dock tile. Returning left restored the second app and its
+original shelf. After visiting the second program, leaving and coming
+back, Up again selected the first program. The screenshots matched
+the expected states outside the clock.
