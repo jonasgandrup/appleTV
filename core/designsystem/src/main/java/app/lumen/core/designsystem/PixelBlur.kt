@@ -12,9 +12,11 @@ internal fun blurPixels(pixels: IntArray, width: Int, height: Int, radius: Int):
         else -> averages(radius)
     }
     if (!transparent && radius <= 128) {
+        // Transpose on write so both directions read contiguous rows. The
+        // second pass restores the original orientation without another copy.
         repeat(3) {
-            blurOpaque(pixels, scratch, width, height, radius, table, 1, width)
-            blurOpaque(scratch, pixels, height, width, radius, table, width, 1)
+            blurOpaque(pixels, scratch, width, height, radius, table)
+            blurOpaque(scratch, pixels, height, width, radius, table)
         }
         return true
     }
@@ -91,23 +93,23 @@ private fun blurLines(
  * is part of the sum. Keep green in its original byte position until lookup.
  */
 private fun blurOpaque(
-    src: IntArray, dst: IntArray, length: Int, lines: Int, radius: Int, table: IntArray, step: Int, lineStep: Int,
+    src: IntArray, dst: IntArray, length: Int, lines: Int, radius: Int, table: IntArray,
 ) {
     for (line in 0 until lines) {
-        val base = line * lineStep
+        val base = line * length
         val first = src[base]
         var rb = (first and 0xff00ff) * (radius + 1)
         var g = (first and 0xff00) * (radius + 1)
         for (k in 1..radius) {
-            val c = src[base + k.coerceAtMost(length - 1) * step]
+            val c = src[base + k.coerceAtMost(length - 1)]
             rb += c and 0xff00ff
             g += c and 0xff00
         }
         for (i in 0 until length) {
-            dst[base + i * step] = 0xff000000.toInt() or (table[rb ushr 16] shl 16) or
+            dst[i * lines + line] = 0xff000000.toInt() or (table[rb ushr 16] shl 16) or
                 (table[g ushr 8] shl 8) or table[rb and 0xffff]
-            val left = src[base + (i - radius).coerceAtLeast(0) * step]
-            val right = src[base + (i + radius + 1).coerceAtMost(length - 1) * step]
+            val left = src[base + (i - radius).coerceAtLeast(0)]
+            val right = src[base + (i + radius + 1).coerceAtMost(length - 1)]
             rb += (right and 0xff00ff) - (left and 0xff00ff)
             g += (right and 0xff00) - (left and 0xff00)
         }

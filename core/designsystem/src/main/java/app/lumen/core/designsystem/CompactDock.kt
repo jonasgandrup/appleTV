@@ -31,6 +31,10 @@ internal class CompactDock(val size: IntSize) {
     // Construction runs on the worker. Include every rotation slot so
     // the second and third frames of a scroll don't allocate on the UI thread.
     private val frames = Array(3) { bitmap().asImageBitmap() }
+    // SRC_IN followed by SRC_ATOP with opaque stage images leaves each
+    // slot's antialiased coverage intact. Reuse it across full-window crops.
+    private val maskX = FloatArray(frames.size) { Float.NaN }
+    private val maskY = FloatArray(frames.size)
     private var next = 0
     private val canvas = Canvas()
     private val bounds = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
@@ -80,7 +84,8 @@ internal class CompactDock(val size: IntSize) {
         window: IntSize, dock: Size, radius: Float,
     ): ImageBitmap {
         // Rotate, as for the stage blend. Never mutate the last submitted frame.
-        val image = frames[next]
+        val slot = next
+        val image = frames[slot]
         next = (next + 1) % frames.size
         val sx = bounds.width() / dock.width
         val sy = bounds.height() / dock.height
@@ -90,8 +95,15 @@ internal class CompactDock(val size: IntSize) {
         // A moving crop changes every frame. Draw straight into the
         // rotating output instead of caching and copying the outgoing crop.
         canvas.setBitmap(image.asAndroidBitmap())
-        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        canvas.drawRoundRect(bounds, rx, ry, paint)
+        // An offscreen crop may leave part of the old color untouched.
+        // Start clean in that case, and whenever the physical radius changes.
+        val covered = destination.contains(bounds)
+        if (!covered || maskX[slot] != rx || maskY[slot] != ry) {
+            canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            canvas.drawRoundRect(bounds, rx, ry, paint)
+            maskX[slot] = if (covered) rx else Float.NaN
+            maskY[slot] = ry
+        }
         paint.xfermode = inside
         canvas.drawBitmap((previous ?: current).asAndroidBitmap(), null, destination, paint)
         if (previous != null) {
