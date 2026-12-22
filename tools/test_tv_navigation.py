@@ -47,6 +47,17 @@ class BenchmarkOrderTest(unittest.TestCase):
             self.assertEqual([previous, candidate, base], build_order(comparison, 2))
 
 
+class ContentTimesTest(unittest.TestCase):
+    def test_counts_from_the_last_time_a_landmark_changed(self):
+        from tv_navigation import content_times
+        blank, other, done = bytes(40), bytes([90] * 40), bytes([200] * 40)
+        nearly = bytes([197] * 40)
+        frames = [blank, done, other, nearly, done]
+        samples = [(1_000_000 * (10 + i), {"tile": f, "still": done}) for i, f in enumerate(frames)]
+        # A match that is later replaced doesn't count. A finished fade does.
+        self.assertEqual({"tile": 8.0, "still": 5.0}, content_times(5_000_000, samples))
+
+
 class FrameTimesTest(unittest.TestCase):
     def test_selects_unflagged_completed_frames_by_column_name(self):
         dump = """Stats since: 345ns

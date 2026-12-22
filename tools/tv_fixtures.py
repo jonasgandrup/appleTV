@@ -1,13 +1,35 @@
 """Build small launchable TV test packages and seed Watch Next on a disposable emulator."""
 from pathlib import Path
 import os
+import random
+import struct
 import subprocess
 import tempfile
 import shutil
+import zlib
 from zipfile import ZipFile
 
 PREFIX = "test.atrium.tile"
 COUNT = 26  # fill five rows including the dock on a stock Android TV system image
+
+
+def write_banner(path, index, width=320, height=180):
+    """A PNG at the size Android TV asks apps for. Real banners are pictures like this, not gradients
+    that cost nothing to draw. Fine grain keeps it from compressing away to nothing."""
+    noise = random.Random(index)
+    hue = [noise.randrange(60, 230) for _ in range(3)]
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            light = 1 - (x / width + y / height) * 0.4
+            rows.extend(min(255, int(c * light) + noise.randrange(6)) for c in hue)
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
 
 
 def build_tiles(directory, count=COUNT):
@@ -18,8 +40,7 @@ def build_tiles(directory, count=COUNT):
     subprocess.run(["keytool", "-genkeypair", "-alias", "tile", "-keystore", store,
                     "-storepass", "android", "-keypass", "android", "-keyalg", "RSA",
                     "-dname", "CN=Emulator Test", "-validity", "2"], check=True)
-    colors = ("blue_dark", "orange_dark", "green_dark", "purple", "red_dark", "blue_light", "green_light")
-    drawable = directory / "res" / "drawable"
+    drawable = directory / "res" / "drawable-xhdpi"
     drawable.mkdir(parents=True)
     resources = directory / "resources.zip"
     manifest = directory / "AndroidManifest.xml"
@@ -32,12 +53,7 @@ def build_tiles(directory, count=COUNT):
     shutil.copyfile(source.parents[1] / "docs/images/home.jpg", raw / "poster.jpg")
     for index in range(count):
         package = f"{PREFIX}{index:02}"
-        color = colors[index % len(colors)]
-        (drawable / "banner.xml").write_text(f"""<shape xmlns:android="http://schemas.android.com/apk/res/android">
-            <size android:width="320dp" android:height="180dp"/>
-            <gradient android:startColor="@android:color/holo_{color}"
-                android:endColor="#192343" android:angle="315"/>
-        </shape>""")
+        write_banner(drawable / "banner.png", index)
         subprocess.run([tools / "aapt2", "compile", "--dir", drawable.parent,
                         "-o", resources], check=True)
         seed = f"""<activity android:name=".SeedActivity" android:exported="true"/>

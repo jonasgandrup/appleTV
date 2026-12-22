@@ -6,12 +6,18 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Commit to compare this branch against. Leave empty to measure the branch alone.
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: tv-paired-${{ github.ref }}
+  # Manual runs may overlap, to repeat a comparison with the install order reversed.
+  group: tv-paired-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -20,11 +26,11 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        version: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","base"]' || '["candidate"]') }}
+        version: ${{ fromJSON((github.event_name == 'pull_request' || inputs.baseline) && '["candidate","base"]' || '["candidate"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.version == 'base' && github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ matrix.version == 'base' && (inputs.baseline || github.event.pull_request.base.sha) || github.sha }}
           fetch-depth: ${{ matrix.version == 'base' && '0' || '1' }}
           persist-credentials: false
       - name: Select comparison for a draft iteration
@@ -122,7 +128,7 @@ jobs:
           name: release-candidate
           path: app/build/outputs/apk/release
       - uses: actions/download-artifact@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.baseline
         with:
           name: release-base
           path: comparison/app/build/outputs/apk/release
@@ -151,6 +157,9 @@ jobs:
           chmod +x "$processor"
           python3 tools/display_pacing.py "$processor"
           python3 tools/tv_regressions.py
+      - name: Post the measurements on the run
+        if: ${{ !cancelled() }}
+        run: python3 tools/ci_report.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

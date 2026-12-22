@@ -1,5 +1,6 @@
 """Exercise a release build on a disposable Android TV emulator."""
 import csv
+import json
 import os
 import re
 from pathlib import Path
@@ -361,6 +362,105 @@ def measure_launches(out):
             print(line, file=summary)
 
 
+# Rows of pixels that only show each piece of Home once it has really been drawn.
+# Coordinates are for the 1080p emulator: (y, first x, last x).
+LANDMARKS = {
+    "Apps": (900, 110, 320),
+    "First app's programs": (450, 120, 820),
+    "Continue Watching": (1070, 120, 460),
+}
+
+
+def content_times(started, samples):
+    """When each landmark first matched the settled screen for good, in ms after launch.
+
+    samples holds (nanoseconds, {landmark: pixel bytes}) in order. The last one is the reference.
+    """
+    final = samples[-1][1]
+    times = {}
+    for name, target in final.items():
+        settled = None
+        for when, rows in reversed(samples):
+            row = rows[name]
+            if len(row) != len(target) or not target:
+                break
+            # Channel average, so dithering and the last step of a fade still count as drawn.
+            if sum(abs(a - b) for a, b in zip(row, target)) / len(target) > 6:
+                break
+            settled = when
+        times[name] = (settled - started) / 1e6
+    return times
+
+
+def drop_disk_caches():
+    """The closest thing to a TV that has just booted. Needs an emulator image with su."""
+    try:
+        return "dropped" in shell("su 0 sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches && echo dropped' 2>&1")
+    except subprocess.CalledProcessError:
+        return False
+
+
+def measure_content(out, trials=5):
+    """Time process-cold launches from the outside, identically for any build."""
+    require_emulator()
+    remote = "/data/local/tmp/content"
+    commands = "; ".join(
+        f"dd if={remote}/frame bs=7680 skip={y} count=1 2>/dev/null >> {remote}/{i}"
+        for i, (y, _, _) in enumerate(LANDMARKS.values()))
+    results = {}
+    for state in ("warm disk", "cold disk"):
+        for trial in range(trials):
+            shell(f"am force-stop {APP}; rm -rf {remote}; mkdir -p {remote}; sleep 1")
+            if state == "cold disk" and not drop_disk_caches():
+                print("No su on this image. Skipping launches with a cold disk.")
+                break
+            stamps = shell(
+                f"date +%s%N; am start -n {APP}/.MainActivity >/dev/null; "
+                f"for i in $(seq 1 50); do date +%s%N; screencap {remote}/frame; {commands}; done"
+            ).split()
+            started, times = int(stamps[0]), [int(t) for t in stamps[1:]]
+            rows = [adb("exec-out", "cat", f"{remote}/{i}") for i in range(len(LANDMARKS))]
+            samples = [(when, {
+                # Each raw capture starts with a 16-byte header.
+                name: rows[i][n * 7680 + 16 + left * 4:n * 7680 + 16 + right * 4]
+                for i, (name, (_, left, right)) in enumerate(LANDMARKS.items())
+            }) for n, when in enumerate(times)]
+            check_focus()
+            for name, elapsed in content_times(started, samples).items():
+                results.setdefault(state, {}).setdefault(name, []).append(round(elapsed))
+    shell(f"rm -rf {remote}")
+    (out / "content.json").write_text(json.dumps(results, indent=1))
+    with (out / "summary.md").open("a") as summary:
+        print("\nTime from launch until each part of Home is really on screen, sampled from "
+              "screenshots. Process-cold, medians in ms.\n", file=summary)
+        print("| Disk | Content | Median | Samples |\n|---|---|---:|---|", file=summary)
+        for state, parts in results.items():
+            for name, values in parts.items():
+                line = f"| {state} | {name} | {statistics.median(values):.0f} | {values} |"
+                print(line)
+                print(line, file=summary)
+
+
+def measure_catalog(out, trials=5):
+    """Drawing every tile again against reading them back. Builds without a tile store log nothing."""
+    require_emulator()
+    marker = f"catalog-{out.name}"
+    shell(f"am force-stop {APP}; log -p i -t AppRepository {marker}")
+    log = ""
+    for _ in range(trials):
+        # The store is written two seconds after a scan. The second launch reads it.
+        shell(f"su 0 rm -f /data/data/{APP}/cache/tiles; am start -W -n {APP}/.MainActivity; sleep 5; "
+              f"am force-stop {APP}; am start -W -n {APP}/.MainActivity; sleep 3; am force-stop {APP}")
+        log = shell("logcat -d -s AppRepository:I").rpartition(marker)[2]
+        if "tiles in" not in log:
+            return
+    (out / "catalog.txt").write_text(log)
+    drew = [int(m[2]) for m in re.finditer(r"Drew (\d+) of \d+ tiles in (\d+) ms", log) if int(m[1]) > 1]
+    restored = [int(m) for m in re.findall(r"Restored \d+ tiles in (\d+) ms", log)]
+    (out / "catalog.json").write_text(json.dumps({"drew": drew, "restored": restored}))
+    print(f"Catalog on {out.name}: drew {drew} ms, restored {restored} ms")
+
+
 def benchmark(label, apk):
     require_emulator()
     out = Path("tv-results") / label
@@ -419,6 +519,9 @@ def benchmark(label, apk):
         shell(f"log -p i -t AtriumFixture load-{label}")
         shell(f"pm grant {APP} {LISTINGS}")
         measure_launches(out)
+        measure_content(out)
+        measure_catalog(out)
+        shell(f"am start -W -n {APP}/.MainActivity")
         time.sleep(5)
         check_focus()
         (out / "listings-enabled.png").write_bytes(adb("exec-out", "screencap", "-p"))
