@@ -48,7 +48,6 @@ class HomeViewModel(
 
     /** Artwork the app publishes to its TV channels, for the stage; null when it has none. */
     suspend fun shelfArt(app: AppInfo): ShelfArt? = topShelf.load(app.packageName)
-    suspend fun awaitWarmShelf(app: AppInfo) = topShelf.awaitWarmUp(app.packageName)
     fun shelfPreviewKnown(app: AppInfo) = topShelf.previewKnown(app.packageName)
     suspend fun prefetchShelf(app: AppInfo) = topShelf.prefetch(app.packageName)
     fun cachedShelfArt(app: AppInfo): ShelfArt? = topShelf.peek(app.packageName)

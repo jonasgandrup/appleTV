@@ -45,6 +45,13 @@ internal fun ContinueWatchingRefresh(
     val removedPrograms = state.settings.removedPrograms
     val tvAppPackages = remember(state.allApps) { state.tvPackages }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Nothing is on screen yet on a cold start, so there's no reason to let things settle first.
+    // Only the tiles come before it. The regular check below still follows, for late updates.
+    LaunchedEffect(ui) {
+        if (viewModel.continueWatching.value.isNotEmpty()) return@LaunchedEffect
+        snapshotFlow { ui.initialFocusDone }.first { it }
+        viewModel.refreshContinueWatching(tvAppPackages)
+    }
     LaunchedEffect(tvAppPackages, removedPrograms, ui) {
         readWhenTold(lifecycle, viewModel.watchNextChanges, { viewModel.trustsWatchNext }, CONTINUE_RECHECK_MS) {
             ui.awaitIdleForRefresh()

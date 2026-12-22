@@ -167,17 +167,16 @@ internal fun rememberShelfArt(
     val art = remember { mutableStateOf<ShelfArt?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(enabled, removedPrograms, ui) {
+        var first = art.value == null
         snapshotFlow { hero.value?.takeIf { enabled } }
             .distinctUntilChangedBy { it?.packageName }
             .collectLatest { app ->
                 art.value = app?.let(viewModel::cachedShelfArt)
                 if (app == null) return@collectLatest
-                if (art.value == null) {
-                    // On a cold start this row is already being read. Show it as it lands.
-                    viewModel.awaitWarmShelf(app)
-                    art.value = viewModel.cachedShelfArt(app)
-                }
-                delay(SHELF_ART_SETTLE_MS)
+                // The wait is for gliding past apps. A cold start is waiting for this row instead,
+                // so it's read as soon as the first tiles are drawn, leaving that frame the CPU.
+                if (first) snapshotFlow { ui.initialFocusDone }.first { it } else delay(SHELF_ART_SETTLE_MS)
+                first = false
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                 if (art.value != null) ui.awaitIdleForRefresh()
                 // Taken before reading, so a change that lands during the read is read again.
