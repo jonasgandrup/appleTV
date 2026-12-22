@@ -760,3 +760,190 @@ views. Intermediate **backdrop** pixels were compared in the native
 graphics tests. The APK passed signature verification. Release lint
 reported no errors and three existing warnings for the vector banner,
 orientation and backup rules.
+
+## Round 6 · Locating deadline misses and reducing animation work
+
+The 313 app frames from the Round 5 candidate all missed their Android
+deadlines. The finer timeline shows the first observed crossing for
+**each frame**, using that frame's own deadline. This avoids assigning a
+single cause to a whole run or assuming every frame had a 16.67 ms
+budget. The median wall intervals include scheduling delays. In
+particular, Android can adjust Vsync forward when a frame starts late.
+
+| End marker | Median since previous marker | First late | Late by then |
+|---|---:|---:|---:|
+| Vsync, from intended vsync | 150.00 ms | 169 | 169 |
+| HandleInputStart | 13.54 ms | 35 | 204 |
+| AnimationStart | 0.01 ms | 0 | 204 |
+| PerformTraversalsStart | 36.40 ms | 41 | 245 |
+| DrawStart | 0.19 ms | 1 | 246 |
+| SyncQueued | 15.24 ms | 14 | 260 |
+| SyncStart | 0.84 ms | 6 | 266 |
+| IssueDrawCommandsStart | 1.12 ms | 7 | 273 |
+| SwapBuffers | 22.16 ms | 36 | 309 |
+| FrameCompleted | 26.02 ms | 4 | 313 |
+
+204 were already late before input processing, 56 more by the UI handoff,
+and 53 more by completion. A slow earlier frame can delay the next one.
+The animation interval includes other callbacks. Swap to completion
+includes driver and scheduling waits. These markers cannot isolate
+CPU execution, GPU execution or input-to-photon latency on their own.
+
+Run `python3 tools/frame_deadlines.py capture*.txt` on raw Android
+`dumpsys gfxinfo app.lumen.launcher framestats` output. The dock
+measurement tool also prints this table and writes the full timeline
+in each pass under `deadlines.timeline`. Missing or reversed markers
+exclude a frame from the detailed table only. SurfaceFlinger FPS and
+Android's aggregate jank counters remain independent.
+
+### Changes in d0735ef
+
+- Use the existing Compose frame clock and FloatTweenSpec to sample
+  only the fraction consumed by travel and backdrop fades. Skip unused
+  vector animation state and velocity updates.
+- Expose the same fade value to the backdrop, clock glass, dock glass
+  and interrupted-blend snapshot. Keep the existing timing, easing and
+  image paths. Start the return scroll alongside travel, and run a
+  descent directly in the existing collector.
+- Read program focus inside the caption so the surrounding tile no
+  longer has to recompose on every focus change. Continue Watching
+  skips an empty effect. Top Shelf still updates when its item changes.
+
+Round 5 and Round 6 produced identical float values and completion ticks
+at 30, 50, 60 and 120 Hz, with Android animation duration scales 0,
+0.5, 1 and 2. The tests include cancellation before the first tick,
+restarts, short reversals and dropped ticks. The native graphics tests
+from Round 5 also passed with the updated motion driver.
+
+### Controlled transition timings
+
+Run `./gradlew -I tools/navigation.gradle :feature:home:testDebugUnitTest --tests '*TransitionBench*' --rerun`
+and read the TWEEN lines in the test XML. The benchmark runs the
+two implementations alternately at a simulated 60 Hz with a Compose
+frame clock. Each batch contains 100 complete transitions. Discard
+16 warm-up batches and use the median of 20 batches, then the median
+of three JVM runs. Time and current-thread allocation are per transition.
+
+| Driver | Round 5 µs | Round 6 µs | Less time | Round 5 bytes | Round 6 bytes | Fewer bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| 205 ms travel | 37.97 | 29.39 | 22.6% | 7,712 | 5,520 | 28.4% |
+| 145 ms fade | 25.00 | 12.38 | 50.5% | 6,784 | 4,304 | 36.6% |
+
+These are host-side elapsed times for scheduling and state updates on
+Linux x86-64, JDK 17. The absolute savings here are under 0.013 ms per
+complete transition. There is no drawing or presentation in this test.
+
+### Emulator control and comparison method
+
+The first boot suffered repeated Android System UI service timeouts.
+Two attempts lost the focused window on Round 5, one during the first
+timed burst and one after warm-up. Neither produced a complete capture.
+The log also showed the stock launcher losing focus after a System UI
+restart. No app crash or single cause for the focus loss was established.
+After a reboot, System UI continued to time out. Android's standard
+compiler prepared System UI on the disposable emulator. Its process
+stabilized while compilation was in progress, so this does not establish
+that compilation fixed the restarts. All comparison passes below started
+after compilation finished. No device timeout, refresh rate, animation
+speed or artwork setting changed.
+
+A separate full-screen Android View continuously moved a solid rectangle.
+The first control missed 143/146 deadlines while system services were
+unstable. Once stable, the same control missed 191/244. Both figures use
+the process-level HWUI counters. In the later control's available detailed
+traces, the median wait between SyncQueued and SyncStart was 28.9 ms and
+the median SwapBuffers to FrameCompleted interval was 27.4 ms. The two
+intervals individually exceed one 60 Hz refresh. This is a separate
+workload. Its duration cannot be subtracted from Atrium's frame time.
+
+The new comparison starts with Round 5 (`9d959bb`) and uses the same
+1280 × 720, two-core Android TV 14 x86 emulator with SwiftShader and no
+KVM throughout. Both R8 APKs use the same local debug certificate, the
+same six Continue Watching programs and Android's `verify` compiler
+filter. The ART profile change is packaged, but this test does not
+measure profile-guided compilation. As in Round 5, run three 12-key
+passes after a warm-up per group. Run vertical then horizontal on the
+old build and then the new one. Reverse both orders, keeping the new
+build installed between sets. Check focus and compare the settled
+dock screenshot after every group. The ADB command timeout for this
+run was 75 seconds. This does not change the remote timing or
+Android's frame deadlines. No Gradle builds or CPU benchmarks run
+during these captures. Pool SurfaceFlinger presentation intervals
+within passes, excluding idle time between bursts.
+
+### Paired results on the same emulator
+
+| Measurement | Round 5 | Round 6 |
+|---|---:|---:|
+| Vertical FPS, first set | 3.74 | 4.98 |
+| Vertical FPS, reversed order | 4.50 | 7.58 |
+| Vertical FPS, pooled | 4.08 | 6.07 |
+| Horizontal FPS, first set | 4.13 | 3.48 |
+| Horizontal FPS, reversed order | 2.71 | 4.49 |
+| Horizontal FPS, pooled | 3.28 | 3.94 |
+| Presentation intervals | 309 | 339 |
+| Combined presentation FPS | 3.64 | 4.74 |
+| Median FPS of 12 passes | 4.00 | 4.59 |
+| Median presentation gap | 210.1 ms | 170.9 ms |
+| 95th percentile presentation gap | 654.5 ms | 509.4 ms |
+| Median UI interval | 74.1 ms | 59.4 ms |
+| Median render handoff to completion | 64.4 ms | 59.6 ms |
+| Late at input | 217/303 | 193/337 |
+| Janky frames, Android aggregate | 303/303 | 336/337 |
+| FrameCompleted past FrameDeadline | 303/303 | 337/337 |
+
+FPS rose 48.9% vertically and 20.2% horizontally. The pooled difference
+was +30.3%. The median pass rose 14.8%. The 95th percentile display gap
+fell 22.2%. Changes use unrounded values. Every gap is included, even a
+3,196 ms gap near the end of one Round 5 vertical pass. Background work
+or a late redraw can affect the final gap. The precise cause is unknown.
+
+The combined result rose from 3.92 to 4.07 FPS in the first set and from
+3.39 to 5.60 in the reversed set. Horizontal results changed direction.
+Even the same Round 5 APK measured 4.56 FPS in its previous experiment
+and 3.64 in this one. This substantial variation and the large change
+before input handling make it impossible to attribute the full gain
+to the code. No physical Chromecast was attached.
+
+All 313 historical Round 5 frames had both GPU and swap completion
+after the deadline. The new comparison also has 303 such frames on
+Round 5 and 336 on Round 6. On one further Round 6 frame, GPU work
+completed 3.1 ms before the deadline and buffer swap completed 47.2 ms
+after it. Android's jank total agrees with the GPU count. In these dumps
+FrameCompleted equals the later completion marker. The two waits overlap.
+
+The new build first crossed its deadline by input handling on 193 frames,
+by traversal start on 41 more, during traversal or drawing on 29 more,
+during render handoff/setup on 10 more, by SwapBuffers on 51 more and
+by FrameCompleted on the final 13. Even with zero time in the current
+frame's animation code, earlier work and emulation delays would remain.
+
+Six native screenshots from the same route matched Round 5 pixel for
+pixel outside the clock and its shadow (x 1080–1279, y 0–109). The views
+cover the first dock tile, Continue Watching, the next program, the app
+grid, restored program focus and Back. The screen comparison covers
+settled views. Motion was checked separately against the original clock.
+
+### Full compilation, separate from the code comparison
+
+After the paired runs, reinstall the unchanged Round 6 APK and use
+the existing [installation procedure](INSTALL.md) to compile the app
+with `cmd package compile -f -m speed app.lumen.launcher`. Android
+reported `status=speed` and the installed APK had the same SHA-256.
+Repeat three measured bursts and one warm-up per direction. The speed
+set ran last with no reversal of compiler order.
+
+| Round 6 only | Verify | Speed |
+|---|---:|---:|
+| Vertical FPS | 6.07 | 6.21 |
+| Horizontal FPS | 3.94 | 4.04 |
+| Combined FPS | 4.74 | 4.95 |
+| Median UI interval | 59.4 ms | 48.4 ms |
+| Median render handoff to completion | 59.6 ms | 80.3 ms |
+| Android jank | 336/337 | 168/168 |
+
+The 4.3% pooled FPS difference was smaller than the variation across
+sets. The two compiler modes produced different numbers of presentation
+intervals per route, so the combined percentage can exceed either
+individual change. This single extra run does not establish a compiler
+benefit. Test on a physical TV before extrapolating these figures.
