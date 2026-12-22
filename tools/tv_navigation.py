@@ -25,6 +25,12 @@ def shell(command):
 
 def frame_times(dump):
     """HWUI frame completion times in ms. Exclude flagged and unfinished frames."""
+    for frame in frame_records(dump):
+        yield (frame["FrameCompleted"] - frame["IntendedVsync"]) / 1e6
+
+
+def frame_records(dump):
+    """Only completed HWUI frames in this reset window, keyed by platform column name."""
     # Some emulator drivers report stale fences or timestamps beyond uptime.
     # Limit samples to this reset window without discarding real long frames.
     reset = re.search(r"Stats since: (\d+)ns", dump)
@@ -36,11 +42,11 @@ def frame_times(dump):
         if row and row[0] == "Flags":
             header = row
         elif header and row and row[0] == "0":
-            fields = dict(zip(header, row))
-            start = int(fields["IntendedVsync"])
-            end = int(fields["FrameCompleted"])
+            fields = {k: int(v) for k, v in zip(header, row) if k and v.isdigit()}
+            start = fields.get("IntendedVsync", 0)
+            end = fields.get("FrameCompleted", 0)
             if lower < start < end < upper:
-                yield (end - start) / 1e6
+                yield fields
 
 
 def check_focus():

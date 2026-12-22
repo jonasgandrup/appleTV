@@ -158,9 +158,23 @@ class SettingsNavigationTest(unittest.TestCase):
 
 
 class DockTimingTest(unittest.TestCase):
+    def test_wall_intervals_sum_to_completion_despite_column_order(self):
+        from measure_dock import frame_stages
+        from tv_navigation import frame_records
+        dump = ("Flags,SyncStart,IntendedVsync,HandleInputStart,FrameCompleted,SyncQueued,\n"
+                "0,11000000,1000000,4000000,30000000,9000000,\n")
+        frame, = frame_records(dump)
+        self.assertEqual(dict(before_input=3, ui=5, sync_wait=2, render_to_completion=19),
+                         frame_stages(frame))
+        frame["SyncStart"] = 8000000
+        self.assertIsNone(frame_stages(frame))
+        del frame["SyncStart"]
+        self.assertIsNone(frame_stages(frame))
+
+
     def test_pass_rate_includes_stalls_and_uses_presentations_only(self):
         from measure_dock import pass_record
-        record = pass_record([20, 20, 20, 20, 420], 2, 6, [9] * 6)
+        record = pass_record([20, 20, 20, 20, 420], 2, 6, [9] * 6, [])
         self.assertEqual(10.0, record["fps"])
         self.assertEqual(420, record["presentation_gaps_ms"][-1])
         self.assertEqual([9] * 6, record["hwui_ms"])
@@ -175,7 +189,8 @@ class DockTimingTest(unittest.TestCase):
                 "".join(f"0,{ms * 1000000},{(ms + 8) * 1000000}\n" for ms in range(26, 130, 16)))
         replies = [dock.APP, dock.LAYER + "9", "", "", latency + "FRAMESTATS\n" + dump, dock.APP]
         with patch.object(dock, "shell", side_effect=replies) as shell, patch.object(dock.time, "sleep"):
-            gaps, missed, count, frames = dock.measure("emulator-5554", rapid=True)
+            gaps, missed, count, frames, stages = dock.measure("emulator-5554", rapid=True)
+        self.assertEqual([None] * 7, stages)
         self.assertEqual(shell.call_args_list[3].args[1], "cmd input keyevent" + " 22 22 21 21" * 3)
         self.assertEqual((gaps, missed, count, frames), ([16] * 7, 2, 7, [8] * 7))
 

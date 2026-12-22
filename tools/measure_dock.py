@@ -12,7 +12,17 @@ import time
 from pathlib import Path
 
 from measure_vertical import APP, LAYER, report, shell
-from tv_navigation import frame_times
+from tv_navigation import frame_records
+
+
+def frame_stages(frame):
+    """Elapsed wall time, including stalls. Android may omit some timestamps."""
+    points = ("IntendedVsync", "HandleInputStart", "SyncQueued", "SyncStart", "FrameCompleted")
+    stamps = [frame.get(key, 0) for key in points]
+    if any(b < a for a, b in zip(stamps, stamps[1:])):
+        return None
+    labels = ("before_input", "ui", "sync_wait", "render_to_completion")
+    return {key: (end - start) / 1e6 for key, start, end in zip(labels, stamps, stamps[1:])}
 
 
 def display_gaps(start, latency):
@@ -64,13 +74,16 @@ def measure(serial, rapid=False, vertical=False):
     start = int(re.search(r"Stats since: (\d+)ns", dump)[1])
     jank = int(re.search(r"Janky frames: (\d+)", dump)[1])
     count = int(re.search(r"Total frames rendered: (\d+)", dump)[1])
-    frames = list(frame_times(dump))
+    records = list(frame_records(dump))
+    frames = [(row["FrameCompleted"] - row["IntendedVsync"]) / 1e6 for row in records]
+    # Preserve the pairing with hwui_ms even on drivers with missing columns.
+    stages = [frame_stages(row) for row in records]
     if count < 6 or len(frames) < 6:
         raise SystemExit("Insufficient Atrium frames. Check focus and retry.")
-    return display_gaps(start, latency), jank, count, frames
+    return display_gaps(start, latency), jank, count, frames, stages
 
 
-def pass_record(gaps, missed, count, frames):
+def pass_record(gaps, missed, count, frames, stages):
     # Preserve separate runs. Long stalls belong in pooled FPS, while the
     # median pass rate describes how repeatable the result was.
     return {
@@ -79,6 +92,7 @@ def pass_record(gaps, missed, count, frames):
         "janky_frames": missed,
         "rendered_frames": count,
         "hwui_ms": frames,
+        "stages_ms": stages,
     }
 
 
@@ -116,3 +130,8 @@ if __name__ == "__main__":
     times = [ms for row in passes for ms in row[3]]
     p95 = statistics.quantiles(times, n=20, method="inclusive")[18]
     print(f"Android jank {missed}/{total} ({100 * missed / total:.1f}%)   render p95 {p95:.1f} ms")
+    stages = [stage for row in records for stage in row["stages_ms"] if stage is not None]
+    if stages:
+        print(f"Median intervals ({len(stages)}/{len(times)} complete timelines)")
+        for key in stages[0]:
+            print(f"  {key:22} {statistics.median(s[key] for s in stages):6.1f} ms")
