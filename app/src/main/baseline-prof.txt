@@ -30,3 +30,13 @@ HSPLapp/lumen/feature/home/HomeCatalogKt**;->**(**)**
 HSPLapp/lumen/feature/home/HomeEffectsKt**;->**(**)**
 HSPLapp/lumen/core/designsystem/ComponentsKt$AppTile**;->**(**)**
 HPLapp/lumen/feature/home/DirectionRepeat;->**(**)**
+
+# Hot rendering paths used while the remote is moving.
+HPLapp/lumen/feature/home/BrowseFrames;->**(**)**
+HPLapp/lumen/feature/home/StageBlendKt;->**(**)**
+HPLapp/lumen/feature/home/StageMesh;->**(**)**
+HPLapp/lumen/feature/home/StageGrid;->**(**)**
+HPLapp/lumen/feature/home/MotionPressure;->**(**)**
+HPLapp/lumen/core/designsystem/CompactDock;->**(**)**
+HPLapp/lumen/core/designsystem/TileFocus;->**(**)**
+HPLapp/lumen/core/designsystem/TileFocusClock**;->**(**)**

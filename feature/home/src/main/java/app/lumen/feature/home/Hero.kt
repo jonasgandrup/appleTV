@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lumen.core.apps.AppInfo
@@ -299,6 +300,13 @@ internal fun Backdrop(
     val stage = rememberGraphicsLayer()
     val blend = remember { StageBlend() }
     val mesh = remember { lazy(LazyThreadSafetyMode.NONE) { StageMesh() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, ui, blend) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow { ui.browsingBelow && frost.background != null }.first { it }
+            blend.prepareBrowse()
+        }
+    }
     // Keep the visible images for instant wake. Release off-screen stages
     // and scratch buffers when another activity owns the screen.
     LifecycleStartEffect(recent) {
