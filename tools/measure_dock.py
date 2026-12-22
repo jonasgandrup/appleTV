@@ -11,6 +11,7 @@ import statistics
 import time
 from pathlib import Path
 
+from frame_deadlines import report as report_deadlines, timeline
 from measure_vertical import APP, LAYER, report, shell
 from tv_navigation import frame_records
 
@@ -93,7 +94,9 @@ def measure(serial, rapid=False, vertical=False):
     stages = [frame_stages(row) for row in records]
     if count < 6 or len(frames) < 6:
         raise SystemExit("Insufficient Atrium frames. Check focus and retry.")
-    return display_gaps(start, latency), jank, count, frames, stages, deadline_counts(records)
+    deadlines = deadline_counts(records)
+    deadlines["timeline"] = [timeline(row) for row in records]
+    return display_gaps(start, latency), jank, count, frames, stages, deadlines
 
 
 def pass_record(gaps, missed, count, frames, stages, deadlines):
@@ -154,3 +157,4 @@ if __name__ == "__main__":
         at_input = sum(row["deadlines"]["late_at_input"] for row in records)
         queued = sum(row["deadlines"]["late_at_sync_queue"] for row in records)
         print(f"Already late at input {at_input}/{known}, by render queue {queued}/{known}")
+    print(report_deadlines([row for p in records for row in p["deadlines"]["timeline"]]))
