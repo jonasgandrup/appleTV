@@ -2,7 +2,6 @@ package app.lumen.feature.home
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -68,7 +67,7 @@ internal class BrowseMotion(below: Boolean) {
         val fadePortion = if (below) 0.34f else 0.65f
         running = true
         try {
-            animate(0f, 1f, animationSpec = tween(duration, easing = LinearEasing)) { progress, _ ->
+            transitionFraction(duration, LinearEasing) { progress ->
                 val t = BrowseEasing.transform(progress)
                 position.floatValue = from + (target - from) * t
                 val fade = FastOutSlowInEasing.transform((progress / fadePortion).coerceAtMost(1f))
@@ -88,9 +87,11 @@ internal suspend fun followBrowse(
     returnToDock: suspend () -> Unit,
 ) {
     snapshotFlow(below).collectLatest { target ->
-        coroutineScope {
-            launch(start = CoroutineStart.UNDISPATCHED) { motion.move(target) }
-            if (!target) launch(start = CoroutineStart.UNDISPATCHED) { returnToDock() }
+        if (target) {
+            motion.move(true)
+        } else coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) { motion.move(false) }
+            returnToDock()
         }
     }
 }

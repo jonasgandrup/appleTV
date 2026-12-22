@@ -216,7 +216,6 @@ internal fun Backdrop(
     val preset = (wallpaper as? Wallpaper.Gradient)?.preset
     var current by remember { mutableStateOf<ImageBitmap?>(null) }
     var previous by remember { mutableStateOf<ImageBitmap?>(null) }
-    val fade = remember { Animatable(1f) }
     // True while an opaque bake hides a photo wallpaper completely, so it needn't be drawn.
     var coversWallpaper by remember { mutableStateOf(false) }
     // Going back to an app shows the stage it had, rather than blurring its picture all over again.
@@ -271,11 +270,11 @@ internal fun Backdrop(
             // At a fast second press start from the visible blend instead of
             // jumping to the first target. The snapshot outlives the rotating buffers.
             val old = previous
-            val from = if (old != null && outgoing != null && fade.value < 1f &&
+            val from = if (old != null && outgoing != null && frost.fade < 1f &&
                 !old.hasAlpha && !outgoing.hasAlpha && outgoing.width == STAGE_BLUR_WIDTH &&
                 outgoing.height == STAGE_BLUR_HEIGHT
             ) {
-                snapshotStage(old, outgoing, fade.value)
+                snapshotStage(old, outgoing, frost.fade)
             } else outgoing
             coversWallpaper = coversWallpaper && opaque
             previous = from
@@ -285,8 +284,10 @@ internal fun Backdrop(
             frost.background = images.background
             if (from != null) {
                 frost.fade = 0f
-                fade.snapTo(0f)
-                fade.animateTo(1f, tween(duration)) { frost.fade = value }
+                // The glass and backdrop sample one value, including on interruption.
+                transitionFraction(duration) { frost.fade = it }
+            } else {
+                frost.fade = 1f
             }
             previous = null
             frost.previous = null
@@ -339,7 +340,7 @@ internal fun Backdrop(
                     if (wallpaper !is Wallpaper.Image) drawRect(LumenColors.Background)
                     return@drawBehind
                 }
-                val mix = fade.value
+                val mix = frost.fade
                 val outgoing = if (mix < 1f) previous else null
                 // During horizontal fades the glass can reuse one display
                 // list. Sample the stage on the same TVs as the moving lens.

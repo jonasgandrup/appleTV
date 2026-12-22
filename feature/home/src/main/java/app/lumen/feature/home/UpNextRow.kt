@@ -64,7 +64,7 @@ internal fun UpNextRow(
     onOptions: (UpNextItem, Rect) -> Unit,
     modifier: Modifier = Modifier,
     appName: (String) -> String? = { null },
-    onItemFocused: (UpNextItem) -> Unit = {},
+    onItemFocused: ((UpNextItem) -> Unit)? = null,
     headingAlpha: () -> Float = { 1f },
     tileWidth: Dp = LumenDimens.ProgramTileWidth,
     tileHeight: Dp = LumenDimens.ProgramTileHeight,
@@ -133,7 +133,7 @@ private fun UpNextTile(
     item: UpNextItem,
     appName: String?,
     onOptions: (UpNextItem, Rect) -> Unit,
-    onFocused: (UpNextItem) -> Unit,
+    onFocused: ((UpNextItem) -> Unit)?,
     focusModifier: Modifier,
     width: Dp,
     height: Dp,
@@ -145,9 +145,6 @@ private fun UpNextTile(
     val art = remember(item.thumbnail) { item.thumbnail.asImageBitmap() }
     val bounds = remember { TileBounds() }
     var focused by remember { mutableStateOf(false) }
-    // A provider can replace the focused slot without a new focus event.
-    // Keep the stage in sync with what Select will open.
-    if (focused) LaunchedEffect(item) { onFocused(item) }
     // Keep the measured title while this item remains in the lazy row. Moving
     // back up from the grid can then reveal it without rebuilding two text nodes.
     var wasFocused by remember(item.thumbnail, item.title) { mutableStateOf(false) }
@@ -178,6 +175,9 @@ private fun UpNextTile(
             }
             .then(bounds.modifier),
     ) { focus ->
+        // Read focus in the caption scope. Only the shelf updates the stage
+        // when a provider replaces the program in a focused slot.
+        if (onFocused != null && focused) LaunchedEffect(item) { onFocused(item) }
         // Room for both lines is always kept, so the row doesn't jump as focus arrives. Clears the focused tile's growth.
         Column(
             Modifier.fillMaxWidth().padding(top = 12.dp).height(ProgramLabelHeight)

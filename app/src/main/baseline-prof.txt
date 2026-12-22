@@ -33,6 +33,7 @@ HPLapp/lumen/feature/home/DirectionRepeat;->**(**)**
 
 # Hot rendering paths used while the remote is moving.
 HPLapp/lumen/feature/home/BrowseFrames;->**(**)**
+HPLapp/lumen/feature/home/TransitionFractionKt**;->**(**)**
 HPLapp/lumen/feature/home/StageBlendKt;->**(**)**
 HPLapp/lumen/feature/home/StageMesh;->**(**)**
 HPLapp/lumen/feature/home/StageGrid;->**(**)**
