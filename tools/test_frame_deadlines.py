@@ -1,6 +1,6 @@
 import unittest
 
-from frame_deadlines import POINTS, report, timeline
+from frame_deadlines import POINTS, completion_counts, report, timeline
 
 
 class DeadlineTests(unittest.TestCase):
@@ -29,3 +29,13 @@ class DeadlineTests(unittest.TestCase):
         self.assertIn("3/4, on time 1", text)
         self.assertEqual(["AnimationStart", "1.00", "1", "2"], text.splitlines()[4].split())
         self.assertEqual(["FrameCompleted", "1.00", "0", "2"], text.splitlines()[-1].split())
+
+    def test_completion_markers_are_independent_and_not_additive(self):
+        frame = dict(self.frame, FrameDeadline=10_000_000)
+        frames = [dict(frame, GpuCompleted=gpu, SwapBuffersCompleted=swap)
+                  for gpu, swap in [(11_000_000, 10_000_000), (10_000_000, 11_000_000),
+                                    (11_000_000, 11_000_000), (0, 11_000_000),
+                                    (10_000_000, 10_000_000), (11_000_000, 9_000_000)]]
+        frames += [frame, dict(frames[0], FrameDeadline=11_000_000)]
+        self.assertEqual(dict(on_time=1, gpu_only=1, swap_only=1, both_late=1, unknown=4),
+                         completion_counts(frames))

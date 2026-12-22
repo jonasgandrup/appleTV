@@ -32,6 +32,25 @@ def timeline(frame):
     }
 
 
+def completion_counts(frames):
+    """Separate GPU fence and swap completion. Their intervals can overlap."""
+    counts = dict(on_time=0, gpu_only=0, swap_only=0, both_late=0, unknown=0)
+    for frame in frames:
+        gpu = frame.get("GpuCompleted", 0)
+        swap = frame.get("SwapBuffersCompleted", 0)
+        deadline = frame.get("FrameDeadline", 0)
+        # Some drivers return zero, a stale fence or an unknown timestamp.
+        # Avoid inferring either component from FrameCompleted alone.
+        if (timeline(frame) is None or min(gpu, swap) < frame["IssueDrawCommandsStart"]
+                or swap < frame["SwapBuffers"] or max(gpu, swap) != frame["FrameCompleted"]):
+            counts["unknown"] += 1
+        elif gpu > deadline:
+            counts["both_late" if swap > deadline else "gpu_only"] += 1
+        else:
+            counts["swap_only" if swap > deadline else "on_time"] += 1
+    return counts
+
+
 def report(rows):
     complete = [row for row in rows if row is not None]
     if not complete:
@@ -51,4 +70,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("captures", nargs="+", type=Path)
     args = parser.parse_args()
-    print(report([timeline(f) for path in args.captures for f in frame_records(path.read_text())]))
+    frames = [f for path in args.captures for f in frame_records(path.read_text())]
+    print(report([timeline(f) for f in frames]))
+    print("Completion markers", completion_counts(frames))
