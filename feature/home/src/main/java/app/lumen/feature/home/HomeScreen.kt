@@ -181,7 +181,6 @@ fun HomeScreen(
             val availableWidth = constraints.maxWidth
             val stageHeight = maxHeight - ShelfAreaHeight - LumenDimens.SafeVertical
             val motion = ui.motion
-            AnimateBrowse(ui)
             val below = motion.position
             val stageAlpha = motion.stage
             // Prepare the shelf as soon as focus returns, before the first visible
@@ -239,6 +238,8 @@ fun HomeScreen(
                             actions = dockActions,
                             performanceMode = state.settings.performanceMode,
                             availableWidth = availableWidth,
+                            rowFocus = ui.dockRow,
+                            nextRow = ui.continueRow.takeIf { continueWatching.isNotEmpty() && !editor.active },
                             lifted = (editor.lifted as? HomeItem.App)?.app,
                             firstTileFocus = ui.firstFocus,
                             modifier = Modifier
@@ -262,6 +263,7 @@ fun HomeScreen(
                             firstTile = ui.continueTile(0),
                             tileFocus = ui::continueTile,
                             rowFocus = ui.continueRow,
+                            above = ui.dockRow.takeIf { dock.isNotEmpty() },
                             onOptions = { item, bounds -> ui.programOptionsFor = ProgramOptions(item, bounds, removable = true) },
                             appName = { pkg -> state.appByPackage[pkg]?.label },
                             headingAlpha = { below.value },

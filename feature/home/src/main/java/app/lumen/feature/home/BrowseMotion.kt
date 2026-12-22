@@ -30,7 +30,10 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -77,10 +80,19 @@ internal class BrowseMotion(below: Boolean) {
     }
 }
 
-@Composable
-internal fun AnimateBrowse(ui: HomeScreenState) {
-    val below = ui.browsingBelow
-    LaunchedEffect(below) { ui.motion.move(below) }
+/** React to focus as soon as the snapshot is applied. Register both animations
+ * before the next frame and cancel both together on a direction reversal. */
+internal suspend fun followBrowse(
+    below: () -> Boolean,
+    motion: BrowseMotion,
+    returnToDock: suspend () -> Unit,
+) {
+    snapshotFlow(below).collectLatest { target ->
+        coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) { motion.move(target) }
+            if (!target) launch(start = CoroutineStart.UNDISPATCHED) { returnToDock() }
+        }
+    }
 }
 
 /** Keep the scroll viewport fixed. Avoid re-placing every tile as focus scrolls the column. */

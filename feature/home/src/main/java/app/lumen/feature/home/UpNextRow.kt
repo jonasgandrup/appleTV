@@ -2,8 +2,6 @@ package app.lumen.feature.home
 
 import android.app.ActivityOptions
 import android.widget.Toast
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -75,6 +72,7 @@ internal fun UpNextRow(
     cacheRow: Boolean = false,
     canFocus: (() -> Boolean)? = null,
     rowFocus: FocusRequester? = null,
+    above: FocusRequester? = null,
     tileFocus: ((Int) -> FocusRequester)? = null,
 ) {
     Column(modifier) {
@@ -114,6 +112,7 @@ internal fun UpNextRow(
                     onOptions,
                     onItemFocused,
                     (if (requester != null) Modifier.focusRequester(requester) else Modifier)
+                        .then(if (above == null) Modifier else Modifier.focusProperties { up = above })
                         .then(if (canFocus == null) Modifier else Modifier.focusProperties { this.canFocus = canFocus() }),
                     tileWidth,
                     tileHeight,
@@ -149,50 +148,42 @@ private fun UpNextTile(
     // A provider can replace the focused slot without a new focus event.
     // Keep the stage in sync with what Select will open.
     if (focused) LaunchedEffect(item) { onFocused(item) }
-    // Clear the outgoing caption quickly so only one title reads as selected.
-    // The incoming text settles with the tile, without changing row height.
-    val labelAlpha by animateFloatAsState(
-        if (focused) 1f else 0f,
-        tween(if (focused) 175 else 95),
-        label = "upNextLabel",
-    )
     // Keep the measured title while this item remains in the lazy row. Moving
     // back up from the grid can then reveal it without rebuilding two text nodes.
     var wasFocused by remember(item.thumbnail, item.title) { mutableStateOf(false) }
-    Column(Modifier.width(width)) {
-        AppTile(
-            label = remember(item, appName) {
-                listOfNotNull(item.title, appName, item.detail).joinToString(", ")
-            },
-            playbackProgress = item.progress,
-            art = art,
-            onClick = {
-                val r = bounds.inWindow()
-                // The program grows out of its tile, like an app from the dock.
-                val zoom = ActivityOptions.makeScaleUpAnimation(view, r.left.toInt(), r.top.toInt(), r.width.toInt(), r.height.toInt())
-                if (!openUpNext(context, item, zoom.toBundle())) {
-                    Toast.makeText(context, "Couldn’t open this program", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onLongClick = { onOptions(item, bounds.inWindow()) },
-            width = width,
-            height = height,
-            showLabel = false,
-            cacheArtwork = cacheArtwork,
-            focusScale = focusScale,
-            badge = item.badge,
-            tileModifier = focusModifier
-                .onFocusChanged {
-                    focused = it.isFocused
-                    if (it.isFocused) wasFocused = true
-                }
-                .then(bounds.modifier),
-        )
+    AppTile(
+        label = remember(item, appName) {
+            listOfNotNull(item.title, appName, item.detail).joinToString(", ")
+        },
+        playbackProgress = item.progress,
+        art = art,
+        onClick = {
+            val r = bounds.inWindow()
+            // The program grows out of its tile, like an app from the dock.
+            val zoom = ActivityOptions.makeScaleUpAnimation(view, r.left.toInt(), r.top.toInt(), r.width.toInt(), r.height.toInt())
+            if (!openUpNext(context, item, zoom.toBundle())) {
+                Toast.makeText(context, "Couldn’t open this program", Toast.LENGTH_SHORT).show()
+            }
+        },
+        onLongClick = { onOptions(item, bounds.inWindow()) },
+        width = width,
+        height = height,
+        cacheArtwork = cacheArtwork,
+        focusScale = focusScale,
+        badge = item.badge,
+        tileModifier = focusModifier
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) wasFocused = true
+            }
+            .then(bounds.modifier),
+    ) { focus ->
         // Room for both lines is always kept, so the row doesn't jump as focus arrives. Clears the focused tile's growth.
         Column(
-            Modifier.padding(top = 12.dp).height(ProgramLabelHeight)
+            Modifier.fillMaxWidth().padding(top = 12.dp).height(ProgramLabelHeight)
                 .then(if (focused) Modifier else Modifier.clearAndSetSemantics {})
                 .graphicsLayer {
+                    val labelAlpha = focus.value.coerceIn(0f, 1f)
                     alpha = labelAlpha
                     translationY = (1f - labelAlpha) * 3.dp.toPx()
                     // The two lines don't overlap, so the fade needs no offscreen pass.

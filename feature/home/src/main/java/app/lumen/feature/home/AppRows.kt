@@ -114,6 +114,8 @@ internal fun AppRow(
     actions: TileActions,
     performanceMode: Boolean,
     availableWidth: Int,
+    rowFocus: FocusRequester,
+    nextRow: FocusRequester?,
     modifier: Modifier = Modifier,
     lifted: AppInfo? = null,
     firstTileFocus: FocusRequester? = null,
@@ -151,7 +153,9 @@ internal fun AppRow(
         )
         val inset = PaddingValues(horizontal = LumenDimens.SafeHorizontal, vertical = LumenDimens.DockInset)
         val spacing = Arrangement.spacedBy(LumenDimens.TileSpacing)
-        val row = Modifier.fillMaxWidth().focusRestorer()
+        // Cross the boundary through each group's restorer, even while the
+        // rows are moving and their screen positions are changing.
+        val row = Modifier.fillMaxWidth().focusRequester(rowFocus).focusRestorer()
         if (fits) {
             // A TV dock usually has all six tiles on screen. Avoid a lazy
             // subcomposition, prefetch and horizontal scrolling in that case.
@@ -164,6 +168,7 @@ internal fun AppRow(
                         LauncherTile(
                             app, actions, lifted?.packageName == app.packageName, TilePlacement,
                             tile.focusProperties {
+                                if (nextRow != null) down = nextRow
                                 apps.getOrNull(index - 1)?.let { start = actions.focusFor(it.packageName) }
                                 apps.getOrNull(index + 1)?.let { end = actions.focusFor(it.packageName) }
                             },
@@ -176,10 +181,13 @@ internal fun AppRow(
             // Keep lazy focus search when a neighbor may still be off screen.
             LazyRow(row, contentPadding = inset, horizontalArrangement = spacing) {
                 itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
+                    val tile = if (index == 0 && firstTileFocus != null) {
+                        Modifier.focusRequester(firstTileFocus)
+                    } else Modifier
                     LauncherTile(
                         app, actions, lifted?.packageName == app.packageName,
                         Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = TileSlide),
-                        if (index == 0 && firstTileFocus != null) Modifier.focusRequester(firstTileFocus) else Modifier,
+                        if (nextRow == null) tile else tile.focusProperties { down = nextRow },
                         showLabel = false,
                     )
                 }

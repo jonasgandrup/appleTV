@@ -63,6 +63,7 @@ internal class HomeScreenState(browsingBelow: Boolean, openFolderId: String?, va
     // next tile in reach, even when the start of the row is off screen.
     private val programFocus = mutableMapOf<Int, FocusRequester>()
     fun continueTile(index: Int) = programFocus.getOrPut(index) { FocusRequester() }
+    val dockRow = FocusRequester()
     val continueRow = FocusRequester()
     private val tileFocus = mutableMapOf<String, FocusRequester>()
 

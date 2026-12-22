@@ -1,11 +1,67 @@
 package app.lumen.feature.home
 
+import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class BrowseMotionTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun rapidReversalCancelsReturnWithoutAnExtraComposition() = runTest {
+        val clock = BroadcastFrameClock()
+        val below = mutableStateOf(true)
+        val motion = BrowseMotion(true)
+        val scroll = HomeScroll(380f)
+        var returns = 0
+        val collector = launch(clock) {
+            followBrowse({ below.value }, motion) {
+                scroll.toTop()
+                returns++
+            }
+        }
+        runCurrent()
+        fun target(value: Boolean) {
+            below.value = value
+            Snapshot.sendApplyNotifications()
+            runCurrent()
+        }
+        fun frame(ms: Long) {
+            clock.sendFrame(ms * 1_000_000L)
+            runCurrent()
+        }
+        target(false)
+        assertTrue(motion.running)
+        frame(16)
+        frame(80)
+        val midway = motion.position.floatValue
+        assertTrue(midway > 0f && midway < 1f)
+        assertEquals(midway, scroll.value / 380f, 0.001f)
+        target(true)
+        frame(96)
+        frame(340)
+        assertEquals(1f, motion.position.floatValue, 0f)
+        assertEquals(0f, motion.stage.floatValue, 0f)
+        assertFalse(motion.running)
+        assertEquals(0, returns)
+        assertFalse(clock.hasAwaiters)
+        target(false)
+        frame(360)
+        frame(600)
+        assertEquals(1, returns)
+        assertEquals(0f, scroll.value, 0.001f)
+        assertEquals(1f, motion.stage.floatValue, 0f)
+        assertFalse(clock.hasAwaiters)
+        collector.cancelAndJoin()
+    }
+
     @Test fun firstGridRowStaysPutOnlyWithRoomForItsLabel() {
         assertTrue(fitsBelowContinue(694f, 156f, 1080f))
         assertFalse(fitsBelowContinue(694f, 156f, 920f))

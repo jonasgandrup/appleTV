@@ -239,17 +239,17 @@ internal fun HomeFocusEffects(
         }
     }
 
-    LaunchedEffect(ui.browsingBelow) {
-        if (ui.browsingBelow) return@LaunchedEffect
-        // In step with the rows sliding down, where it can be: a scroll of its own pace would have the dock overshoot and settle.
-        ui.scroll.toTop()
-        val owed = ui.dockFocusOwed ?: return@LaunchedEffect
-        ui.dockFocusOwed = null
-        snapshotFlow { windowInfo.isWindowFocused }.first { it }
-        withFrameNanos { }
-        when (owed) {
-            DockFocus.FirstApp -> ui.focusFirstApp()
-            DockFocus.LastApp -> ui.focusDock()
+    LaunchedEffect(ui, windowInfo) {
+        followBrowse({ ui.browsingBelow }, ui.motion) {
+            ui.scroll.toTop()
+            val owed = ui.dockFocusOwed ?: return@followBrowse
+            ui.dockFocusOwed = null
+            snapshotFlow { windowInfo.isWindowFocused }.first { it }
+            withFrameNanos { }
+            when (owed) {
+                DockFocus.FirstApp -> ui.focusFirstApp()
+                DockFocus.LastApp -> ui.focusDock()
+            }
         }
     }
 }

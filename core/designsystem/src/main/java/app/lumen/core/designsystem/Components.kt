@@ -176,6 +176,8 @@ fun AppTile(
     /** Disable when the parent caches the entire strip, to avoid keeping two copies. */
     cacheArtwork: Boolean = true,
     playbackProgress: Float? = null,
+    /** A custom caption can follow the same spring as the tile without another animation. */
+    caption: (@Composable (State<Float>) -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
@@ -342,7 +344,9 @@ fun AppTile(
                     },
             )
         }
-        if (showLabel) {
+        if (caption != null) {
+            caption(focus.asState())
+        } else if (showLabel) {
             Spacer(Modifier.height(11.dp))
             LumenText(
                 text = label,
