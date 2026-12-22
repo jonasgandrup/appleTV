@@ -128,6 +128,37 @@ class RenderBench {
         compare("Dock composited fade peak=$peak", 24) { candidate, i -> draw(candidate, i, false) }
     }
 
+    @Test fun movingMaskSurvivesClippingAndResizing() {
+        val window = IntSize(1920, 1080)
+        val art = List(3) {
+            Bitmap.createBitmap(pixels(160 * 90), 160, 90, Bitmap.Config.ARGB_8888)
+                .apply { setHasAlpha(false) }.asImageBitmap()
+        }
+        for (compact in listOf(false, true)) {
+            val size = movingLensSize(1840f, 208f, compact)
+            val base = BaselineDock(size)
+            val next = CompactDock(size)
+            val a = IntArray(size.width * size.height)
+            val b = a.clone()
+            repeat(96) { i ->
+                val origin = when (i % 16) {
+                    5 -> Offset(37f, -23.5f)
+                    6 -> Offset(-10.2f, 900f)
+                    7 -> Offset(100f, 80f)
+                    else -> Offset(40f, 650.25f - (i % 8) * 70)
+                }
+                val dock = Size(1840f, if (i % 31 < 17) 208f else 210f)
+                val radius = if (i % 23 < 12) 48f else 56f
+                val current = art[(i / 4) % art.size]
+                val previous = if (i % 5 == 0) null else art[(i / 4 + 1) % art.size]
+                val fade = i % 11 / 10f
+                base.frame(current, previous, fade, origin, window, dock, radius).readPixels(a)
+                next.frame(current, previous, fade, origin, window, dock, radius).readPixels(b)
+                check(a.contentEquals(b)) { "Stale mask at frame $i, size $size" }
+            }
+        }
+    }
+
     @Test fun glass() {
         val art = List(6) {
             Bitmap.createBitmap(pixels(160 * 90), 160, 90, Bitmap.Config.ARGB_8888).asImageBitmap()
@@ -140,13 +171,15 @@ class RenderBench {
             val next = CompactDock(size)
             val a = IntArray(size.width * size.height)
             val b = a.clone()
-            for (mode in listOf("move", "overlap", "prepared", "cold")) {
+            // A real move keeps the radius. Also stress invalidation by
+            // changing it on every frame of the historical overlap case.
+            for (mode in listOf("move", "movingFade", "overlap", "prepared", "cold")) {
                 var prepared = emptyList<CompactDock>()
                 var originals = emptyList<BaselineDock>()
                 fun draw(candidate: Boolean, i: Int): ImageBitmap {
                     val n = i / 8 % art.size
                     val previous = if (mode == "move") null else art[(n + art.lastIndex) % art.size]
-                    val y = if (mode == "move" || mode == "overlap") 650f - i % 8 * 80 else 650f
+                    val y = if (mode == "move" || mode == "movingFade" || mode == "overlap") 650f - i % 8 * 80 else 650f
                     val origin = Offset(40f, y)
                     val fade = (i % 8 + 1) / 9f
                     val radius = if (mode == "overlap" && i % 2 == 0) 48f else 56f

@@ -1,4 +1,4 @@
-"""Measure four horizontal moves on a real TV with Atrium open.
+"""Measure dock navigation with Atrium open.
 
 Start on the first dock tile with at least three apps. Do not touch the remote
 until the last pass finishes. This resets only Atrium's graphics counters.
@@ -30,22 +30,23 @@ def check_focus(serial):
         raise SystemExit("Open Atrium and focus the first dock tile.")
 
 
-def burst(serial):
+def burst(serial, vertical=False):
     # One shell command removes most of the process startup gaps on a
     # software emulator. Keep the four-tap hardware history separate.
-    shell(serial, "cmd input keyevent" + " 22 22 21 21" * 3)
+    keys = " 20 20 19 19" if vertical else " 22 22 21 21"
+    shell(serial, "cmd input keyevent" + keys * 3)
     time.sleep(3)
 
 
-def measure(serial, rapid=False):
+def measure(serial, rapid=False, vertical=False):
     check_focus(serial)
     layers = shell(serial, "dumpsys SurfaceFlinger --list").splitlines()
     matches = [line for line in layers if line.startswith(LAYER)]
     if len(matches) != 1:
         raise SystemExit("Expected one visible Atrium surface.")
-    if rapid:
+    if rapid or vertical:
         shell(serial, f"dumpsys gfxinfo {APP} reset >/dev/null")
-        burst(serial)
+        burst(serial, vertical)
         output = shell(serial, f"""dumpsys SurfaceFlinger --latency {shlex.quote(matches[0])}
             echo FRAMESTATS
             dumpsys gfxinfo {APP} framestats""")
@@ -85,8 +86,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial", help="Device identifier from adb devices")
     parser.add_argument("--runs", type=int, default=4)
-    parser.add_argument("--rapid", action="store_true",
-                        help="Warm up once, then send twelve taps per pass in a single command")
+    rapid = parser.add_mutually_exclusive_group()
+    rapid.add_argument("--rapid", action="store_true",
+                       help="Warm up once, then send twelve horizontal taps per pass in a single command")
+    rapid.add_argument("--rapid-vertical", action="store_true",
+                       help="On a slow emulator with Continue Watching visible, repeat Down Down Up Up three times")
     parser.add_argument("--json", type=Path, help="Save per-pass timings without the device identifier")
     args = parser.parse_args()
     if args.runs < 1:
@@ -94,15 +98,17 @@ if __name__ == "__main__":
     period = int(shell(args.serial, "dumpsys SurfaceFlinger --latency | head -1"))
     if period <= 0:
         raise SystemExit("No display refresh period available.")
-    if args.rapid:
+    if args.rapid or args.rapid_vertical:
         check_focus(args.serial)
-        burst(args.serial)
-    passes = [measure(args.serial, args.rapid) for _ in range(args.runs)]
-    report("Rapid horizontal" if args.rapid else "Horizontal", [gap for gaps, *_ in passes for gap in gaps], period / 1e6)
+        burst(args.serial, args.rapid_vertical)
+    passes = [measure(args.serial, args.rapid, args.rapid_vertical) for _ in range(args.runs)]
+    label = "Rapid vertical" if args.rapid_vertical else "Rapid horizontal" if args.rapid else "Horizontal"
+    report(label, [gap for gaps, *_ in passes for gap in gaps], period / 1e6)
     records = [pass_record(*row) for row in passes]
     if args.json:
         args.json.write_text(json.dumps({
-            "refresh_ns": period, "rapid": args.rapid, "passes": records,
+            "refresh_ns": period, "rapid": args.rapid or args.rapid_vertical,
+            "vertical": args.rapid_vertical, "passes": records,
         }, indent=2) + "\n")
     print(f"Median pass {statistics.median(row['fps'] for row in records):.2f} fps")
     missed = sum(row[1] for row in passes)

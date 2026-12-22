@@ -1,18 +1,24 @@
 // Opt in with -I tools/render_bench.gradle. Keep native graphics dependencies
 // and the historical code out of regular tests and the launcher.
 allprojects { project ->
-    if (project.path != ':core:designsystem') return
+    def artwork = project.path == ':core:apps'
+    if (!artwork && project.path != ':core:designsystem') return
     project.afterEvaluate {
         def base = project.findProperty('renderBase') ?: '90239bf60fb542c188d149583ea19f8f90675483'
         def generated = project.layout.buildDirectory.dir('renderBaseline/src').get().asFile
         generated.mkdirs()
-        ['CompactDock', 'PixelBlur', 'Frost'].each { name ->
-            def path = "core/designsystem/src/main/java/app/lumen/core/designsystem/${name}.kt"
+        def files = artwork ? ['ArtworkLimits', 'ArtDecoding'] : ['CompactDock', 'PixelBlur', 'Frost']
+        files.each { name ->
+            def path = "core/${project.name}/src/main/java/app/lumen/core/${project.name}/${name}.kt"
             def source = project.providers.exec {
                 workingDir project.rootDir
                 commandLine 'git', 'show', "${base}:${path}"
             }.standardOutput.asText.get()
             new File(generated, "Baseline${name}.kt").text = source
+                .replace('MAX_ART_BYTES', 'BASE_ART_BYTES')
+                .replace('readArtwork(', 'baselineReadArtwork(')
+                .replace('artworkSample(', 'baselineArtworkSample(')
+                .replace('decodeArt(', 'baselineDecodeArt(')
                 .replace('class CompactDock(', 'class BaselineDock(')
                 .replace('blurPixels(', 'baselineBlur(')
                 .replace('rememberFrostedWindow(', 'baselineFrostedWindow(')
@@ -21,7 +27,7 @@ allprojects { project ->
                 .replace('.blurred(', '.baselineBlurred(')
                 .replace('.tonedBlur(', '.baselineTonedBlur(')
         }
-        project.android.sourceSets.test.java.srcDirs(generated, project.rootProject.file('tools/render'))
+        project.android.sourceSets.test.java.srcDirs(generated, project.rootProject.file(artwork ? 'tools/artwork' : 'tools/render'))
         project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')
         project.android.testOptions.unitTests.includeAndroidResources = true
         project.tasks.withType(Test).configureEach {

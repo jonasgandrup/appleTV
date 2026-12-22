@@ -179,6 +179,14 @@ class DockTimingTest(unittest.TestCase):
         self.assertEqual(shell.call_args_list[3].args[1], "cmd input keyevent" + " 22 22 21 21" * 3)
         self.assertEqual((gaps, missed, count, frames), ([16] * 7, 2, 7, [8] * 7))
 
+    def test_rapid_vertical_round_trip(self):
+        from unittest.mock import patch
+        import measure_dock as dock
+
+        with patch.object(dock, "shell") as shell, patch.object(dock.time, "sleep"):
+            dock.burst("emulator-5554", vertical=True)
+        shell.assert_called_once_with("emulator-5554", "cmd input keyevent" + " 20 20 19 19" * 3)
+
     def test_excludes_old_and_pending_frames_and_keeps_stalls(self):
         from measure_dock import display_gaps
         latency = "16683333\n" + "".join(
