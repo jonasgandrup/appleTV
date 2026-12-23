@@ -421,8 +421,11 @@ def drop_disk_caches():
         return False
 
 
-def measure_content(out, trials=5, states=("warm disk", "cold disk"), name="content"):
-    """Time process-cold launches from the outside, identically for any build."""
+def measure_content(out, trials=5, states=("warm disk", "cold disk"), name="content", wait=0):
+    """Time process-cold launches from the outside, identically for any build.
+
+    Taking screenshots slows a launch down a lot. Leave it alone for the first [wait] seconds.
+    """
     require_emulator()
     remote = "/data/local/tmp/content"
     commands = "; ".join(
@@ -436,7 +439,7 @@ def measure_content(out, trials=5, states=("warm disk", "cold disk"), name="cont
                 print("No su on this image. Skipping launches with a cold disk.")
                 break
             stamps = shell(
-                f"date +%s%N; am start -n {APP}/.MainActivity >/dev/null; "
+                f"date +%s%N; am start -n {APP}/.MainActivity >/dev/null; sleep {wait}; "
                 f"for i in $(seq 1 50); do date +%s%N; screencap {remote}/frame; {commands}; done"
             ).split()
             started, times = int(stamps[0]), [int(t) for t in stamps[1:]]
@@ -484,7 +487,7 @@ def measure_remote_posters(out):
         shell("uiautomator dump /sdcard/atrium.xml")
         shown = re.findall(r"Atrium sample \d+", shell("cat /sdcard/atrium.xml"))
         print(f"Programs on screen: {shown}")
-        measure_content(out, 7, ("remote posters",), "remote")
+        measure_content(out, 10, ("remote posters",), "remote", wait=0.7)
     finally:
         shell(f"content call --uri {provider} --method latency --arg 0")
         shell(f"content call --uri {provider} --method trim")
