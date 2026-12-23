@@ -40,7 +40,11 @@ class MainActivity : ComponentActivity() {
         // full screen, its opaque loading, wallpaper and stage layers cover
         // the window. Avoid another full-screen fill behind every frame.
         window.setBackgroundDrawable(null)
-        if (container == null || (savedInstanceState == null && container.home.value.loading)) {
+        // Even when the stored tiles are ready first. This frame starts the GPU
+        // while Compose prepares Home, which would otherwise wait for one after the other.
+        val firstInProcess = !launched
+        launched = true
+        if (container == null || (savedInstanceState == null && (firstInProcess || container.home.value.loading))) {
             // Let Android draw the existing mark while discovery runs. Defer
             // Compose initialization until both the first traversal and the
             // catalog are ready. Home still owns the fully-drawn signal.
@@ -117,5 +121,6 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** The newest home screen. */
         var live: WeakReference<MainActivity>? = null
+        var launched = false
     }
 }

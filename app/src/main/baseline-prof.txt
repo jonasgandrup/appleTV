@@ -26,6 +26,8 @@ HSPLapp/lumen/launcher/AppContainer**;->**(**)**
 HSPLapp/lumen/core/apps/AppRepository**;->**(**)**
 HSPLapp/lumen/core/apps/IconSampler**;->**(**)**
 HSPLapp/lumen/core/apps/TileArt**;->**(**)**
+HSPLapp/lumen/core/apps/TileStore**;->**(**)**
+HSPLapp/lumen/core/apps/TileIndex**;->**(**)**
 HSPLapp/lumen/core/apps/TopShelfRepository**;->**(**)**
 HSPLapp/lumen/core/apps/TvProgramReader**;->**(**)**
 HSPLapp/lumen/core/apps/ProgramArtwork**;->**(**)**

@@ -6,44 +6,107 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
 import java.text.Collator
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Discovers launchable apps and keeps the list current as packages are installed,
- * updated or removed. Icons and banners are rasterized once and cached per package.
+ * updated or removed. Icons and banners are rasterized once per version of each package: the
+ * finished tiles are stored, so a cold start shows them at once and only then checks them against
+ * what's installed.
  */
-class AppRepository(context: Context, scope: CoroutineScope) {
+class AppRepository(context: Context, private val scope: CoroutineScope) {
 
     private val context = context.applicationContext
     private val pm = this.context.packageManager
     private val changes = PackageChanges()
     // Only the sequential IO collector touches this cache.
     private val cache = linkedMapOf<String, AppInfo>()
+    private val stamps = mutableMapOf<String, String>()
+    private val store = TileStore(File(this.context.cacheDir, "tiles"))
+    private val storing = Dispatchers.IO.limitedParallelism(1)
+    private var save: Job? = null
     private val accents by lazy { IconSampler() }
 
-    /** `null` until the first scan completes. */
-    val apps: StateFlow<List<AppInfo>?> = packageChanges()
-        .conflate()
-        .map { queryApps() }
+    /** `null` until the stored tiles are read or, without any, the first scan completes. */
+    val apps: StateFlow<List<AppInfo>?> = flow {
+        restore()?.let { emit(it) }
+        // The scan reuses the same objects for apps that haven't changed, so
+        // confirming what's already on screen emits an equal list and redraws nothing.
+        emitAll(packageChanges().conflate().map { queryApps() })
+    }
         .flowOn(Dispatchers.IO)
         .stateIn(scope, SharingStarted.Eagerly, null)
+
+    private fun restore(): List<AppInfo>? {
+        val start = SystemClock.elapsedRealtime()
+        val tiles = store.read(environment(), BANNER_WIDTH_PX, BANNER_HEIGHT_PX) ?: return null
+        for (tile in tiles) {
+            cache[tile.app.packageName] = tile.app
+            stamps[tile.app.packageName] = tile.stamp
+        }
+        Log.i(TAG, "Restored ${tiles.size} tiles in ${SystemClock.elapsedRealtime() - start} ms")
+        return cache.values.toList()
+    }
+
+    /** What every tile depends on besides its own package. A system update can change built-in apps in place. */
+    private fun environment(): String {
+        val config = context.resources.configuration
+        return listOf(
+            Build.FINGERPRINT,
+            context.applicationInfo.sourceDir, // This version's drawing code.
+            config.locales.toLanguageTags(),
+            config.densityDpi,
+            config.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+        ).joinToString("|")
+    }
+
+    /**
+     * Android installs every version of a package to a new path, so this needs no further calls to the
+     * package manager. The rest covers apps that switch their launcher entry without an update.
+     */
+    private fun stamp(info: ResolveInfo): String {
+        val activity = info.activityInfo
+        return listOf(
+            activity.applicationInfo.sourceDir, activity.iconResource, activity.bannerResource,
+            info.labelRes, activity.labelRes, activity.applicationInfo.category,
+        ).joinToString("|")
+    }
+
+    /** Written once things settle, since a burst of updates changes the list several times over. */
+    private fun storeSoon(apps: List<AppInfo>) {
+        val stamps = stamps.toMap()
+        save?.cancel()
+        save = scope.launch(storing) {
+            delay(STORE_AFTER_MS)
+            store.write(environment(), apps, stamps)
+        }
+    }
 
     private fun packageChanges(): Flow<Unit> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
@@ -72,7 +135,9 @@ class AppRepository(context: Context, scope: CoroutineScope) {
     }
 
     private suspend fun queryApps(): List<AppInfo> {
+        val start = SystemClock.elapsedRealtime()
         val changed = changes.drain()
+        var stale = false
         if (changed == null || changed.isNotEmpty()) {
             // A single install only needs the changed package. A burst uses
             // two queries total, even when many apps update at once.
@@ -88,16 +153,18 @@ class AppRepository(context: Context, scope: CoroutineScope) {
             }
             collect(Intent.CATEGORY_LEANBACK_LAUNCHER, true)
             if (target == null || target !in entries) collect(Intent.CATEGORY_LAUNCHER, false)
-            changed?.forEach { if (it !in entries) cache.remove(it) }
+            // Without a list of changes everything is looked at, but a tile
+            // restored from an unchanged package needn't be drawn again.
+            val gone = (changed ?: cache.keys.toSet()).filter { it !in entries && cache.remove(it) != null }
+            stamps.keys.retainAll(cache.keys)
+            if (changed == null) entries.values.removeAll { (info, isTv) -> isCurrent(info, isTv) }
             // The cold scan waits on package resources as well as rasterization.
             // Overlap two batches on IO without sharing mutable drawing state or
             // publishing a partial list. Incremental scans remain serial.
             val pending = entries.values.toList()
             // Scope the index to this query. It never keeps removed apps alive.
             val artwork = SharedArtwork<Bitmap>(Bitmap::sameAs)
-            if (changed != null) {
-                for (app in cache.values) artwork.seed(app.accentColor, app.art)
-            }
+            for (app in cache.values) artwork.seed(app.accentColor, app.art)
             val loaded = if (changed == null && pending.size > 1) coroutineScope {
                 val split = pending.size / 2
                 val second = async { render(pending.subList(split, pending.size), IconSampler(), artwork) }
@@ -105,9 +172,22 @@ class AppRepository(context: Context, scope: CoroutineScope) {
             } else {
                 render(pending, accents, artwork)
             }
-            for (app in loaded) cache[app.packageName] = app
+            for (app in loaded) {
+                cache[app.packageName] = app
+                stamps[app.packageName] = stamp(entries.getValue(app.packageName).first)
+            }
+            stale = loaded.isNotEmpty() || gone.isNotEmpty()
+            Log.i(TAG, "Drew ${loaded.size} of ${cache.size} tiles in ${SystemClock.elapsedRealtime() - start} ms")
         }
-        return cache.values.sortedWith(compareBy(Collator.getInstance()) { it.label })
+        val apps = cache.values.sortedWith(compareBy(Collator.getInstance()) { it.label })
+        if (stale) storeSoon(apps)
+        return apps
+    }
+
+    private fun isCurrent(info: ResolveInfo, isTv: Boolean): Boolean {
+        val name = info.activityInfo.packageName
+        val app = cache[name] ?: return false
+        return app.activityName == info.activityInfo.name && app.isTvApp == isTv && stamps[name] == stamp(info)
     }
 
     private fun resolve(category: String, target: String?): List<ResolveInfo> {
@@ -164,6 +244,8 @@ class AppRepository(context: Context, scope: CoroutineScope) {
         // Tile art is kept for every installed app, so it's only as large as a focused tile is drawn: 291 px wide.
         const val BANNER_WIDTH_PX = 320
         const val BANNER_HEIGHT_PX = 180
+        const val STORE_AFTER_MS = 2_000L
+        const val TAG = "AppRepository"
     }
 }
 
