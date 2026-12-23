@@ -28,10 +28,35 @@ Or open the project in Android Studio, which writes `local.properties` for you.
 ```
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`. Install this one on the TV:
-it's optimized with R8 and is much smoother on the Chromecast than a debug build. It's signed with
-the debug key for easy sideloading; use your own signing config before sharing the APK with anyone.
+it's optimized with R8 and is much smoother on the Chromecast than a debug build.
 
 `./gradlew assembleDebug` builds `app/build/outputs/apk/debug/app-debug.apk` for development.
+
+### Sign with your own key
+
+Android only updates an app with a build signed by the same key. Until you make one, releases are signed
+with the debug key of the computer that built them, so a build from another computer won't install over
+it. Make your own key once:
+
+```sh
+tools/create_signing_key.sh
+```
+
+It's saved in `~/.atrium`, outside this project, and every later `./gradlew assembleRelease` uses it.
+**Back that folder up somewhere private and never commit it:** without it you can't update the app, and
+anyone who has it can sign updates to yours. To build on another computer, copy the folder there. Set
+`ATRIUM_SIGNING` to the path of `signing.properties` to keep it somewhere else.
+
+An Atrium already on the TV has the old key, so it has to be uninstalled one last time. That resets
+your layout, wallpapers and settings, so note down anything you want to set up again. If you use the
+Home button service, [turn it off first](#restore-the-original-google-tv-launcher), then turn it on again afterwards.
+
+```sh
+adb uninstall app.lumen.launcher
+adb install app/build/outputs/apk/release/app-release.apk
+```
+
+Later versions install over it with `adb install -r` and keep everything.
 
 ## Install on the Chromecast over Wi-Fi
 
@@ -234,7 +259,7 @@ temporary signing key and remain on the device until it is discarded.
 
 ```sh
 python3 -m unittest discover -s tools
-./gradlew testDebugUnitTest :app:assembleRelease
+./gradlew testDebugUnitTest lintDebug :app:assembleRelease
 python3 tools/tv_navigation.py
 ```
 

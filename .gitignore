@@ -9,3 +9,6 @@ captures/
 __pycache__/
 tv-results/
 /fixtures/
+*.jks
+*.keystore
+signing.properties

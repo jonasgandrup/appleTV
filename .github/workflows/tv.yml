@@ -61,11 +61,11 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Test and build optimized APK
+      - name: Test, check and build optimized APK
         if: matrix.version == 'candidate'
         run: |
           python3 -m unittest discover -s tools
-          ./gradlew --build-cache testDebugUnitTest :app:assembleRelease
+          ./gradlew --build-cache testDebugUnitTest lintDebug :app:assembleRelease
       - name: Build comparison APK
         if: matrix.version == 'base'
         run: ./gradlew --build-cache :app:assembleRelease

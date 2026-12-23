@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Applies to every module: lint also looks for this file in the folders above one. -->
+<lint>
+    <!-- Built for an older Kotlin compiler: with this one it reports every produceState, including those
+         that plainly assign value. Try it again after updating Compose or the Android Gradle plugin. -->
+    <issue id="ProduceStateDoesNotAssignValue" severity="ignore" />
+</lint>
