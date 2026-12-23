@@ -206,7 +206,7 @@ class TopShelfRepository(context: Context) {
             return false
         }
         observers.value
-        val previous = continuing.value
+        var previous = continuing.value
         var complete = true
         val programs = reader.continuing(packageNames, MAX_UP_NEXT, removedPrograms) { pkg ->
             // A vendor may fail for just one app. Only retain that app's old
@@ -218,7 +218,10 @@ class TopShelfRepository(context: Context) {
                 previous[i].packageName == programs[i].first && previous[i].program == programs[i].second
             }
         ) return complete
-        val items = artwork.load(programs, previous, large = false)
+        val items = if (previous.isNotEmpty()) artwork.load(programs, previous, large = false) else visibleFirst(
+            programs, VISIBLE_CONTINUING,
+            show = { first -> continuing.compareAndSet(previous, first).also { if (it) previous = first } },
+        ) { artwork.load(it, emptyList(), large = false) } ?: return false
         // A removal during a download always wins.
         return continuing.compareAndSet(previous, items.filterNotNull()) && complete &&
             items.indices.all { items[it]?.program == programs[it].second }
@@ -265,6 +268,8 @@ class TopShelfRepository(context: Context) {
         /** About what fits across the screen twice, as tvOS's rows hold. */
         private const val MAX_ROW = 10
         private const val MAX_CONTINUING = 12
+        /** Four tiles fit beside each other, with the edge of a fifth. */
+        private const val VISIBLE_CONTINUING = 5
         private const val CACHE_MS = 15 * 60_000L
         private const val RETRY_MS = 30_000L
     }

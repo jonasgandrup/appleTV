@@ -421,7 +421,7 @@ def drop_disk_caches():
         return False
 
 
-def measure_content(out, trials=5):
+def measure_content(out, trials=5, states=("warm disk", "cold disk"), name="content"):
     """Time process-cold launches from the outside, identically for any build."""
     require_emulator()
     remote = "/data/local/tmp/content"
@@ -429,7 +429,7 @@ def measure_content(out, trials=5):
         f"dd if={remote}/frame bs=7680 skip={y} count=1 2>/dev/null >> {remote}/{i}"
         for i, (y, _, _) in enumerate(LANDMARKS.values()))
     results = {}
-    for state in ("warm disk", "cold disk"):
+    for state in states:
         for trial in range(trials):
             shell(f"am force-stop {APP}; rm -rf {remote}; mkdir -p {remote}; sleep 1")
             if state == "cold disk" and not drop_disk_caches():
@@ -447,19 +447,49 @@ def measure_content(out, trials=5):
                 for i, (name, (_, left, right)) in enumerate(LANDMARKS.items())
             }) for n, when in enumerate(times)]
             check_focus()
-            for name, elapsed in content_times(started, samples).items():
-                results.setdefault(state, {}).setdefault(name, []).append(round(elapsed))
+            for part, elapsed in content_times(started, samples).items():
+                results.setdefault(state, {}).setdefault(part, []).append(round(elapsed))
     shell(f"rm -rf {remote}")
-    (out / "content.json").write_text(json.dumps(results, indent=1))
+    (out / f"{name}.json").write_text(json.dumps(results, indent=1))
     with (out / "summary.md").open("a") as summary:
         print("\nTime from launch until each part of Home is really on screen, sampled from "
               "screenshots. Process-cold, medians in ms.\n", file=summary)
         print("| Disk | Content | Median | Samples |\n|---|---|---:|---|", file=summary)
         for state, parts in results.items():
-            for name, values in parts.items():
-                line = f"| {state} | {name} | {statistics.median(values):.0f} | {values} |"
+            for part, values in parts.items():
+                line = f"| {state} | {part} | {statistics.median(values):.0f} | {values} |"
                 print(line)
                 print(line, file=summary)
+
+
+def measure_remote_posters(out):
+    """Launch with full rows whose posters each take 250 ms, as most apps' come from a server.
+
+    Runs last. It leaves only the test apps enabled, so that the first tile is the one with programs.
+    """
+    require_emulator()
+    provider = f"content://{PREFIX}00.posters"
+    listed = shell("cmd package query-activities --brief -a android.intent.action.MAIN "
+                   "-c android.intent.category.LEANBACK_LAUNCHER")
+    others = sorted({p for p in re.findall(r"^\s*([\w.]+)/", listed, re.M)
+                     if not p.startswith(PREFIX) and p not in (APP, "com.android.tv.settings")})
+    disabled = [p for p in others if "new state: disabled" in shell(f"pm disable-user --user 0 {p} 2>&1 || true")]
+    print(f"Disabled {disabled} of {others}")
+    try:
+        shell(f"content call --uri {provider} --method fill")
+        shell(f"content call --uri {provider} --method latency --arg 250")
+        shell(f"pm clear {APP}; pm grant {APP} {LISTINGS}; am start -W -n {APP}/.MainActivity; sleep 8")
+        check_focus()
+        (out / "remote-posters.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        shell("uiautomator dump /sdcard/atrium.xml")
+        shown = re.findall(r"Atrium sample \d+", shell("cat /sdcard/atrium.xml"))
+        print(f"Programs on screen: {shown}")
+        measure_content(out, 7, ("remote posters",), "remote")
+    finally:
+        shell(f"content call --uri {provider} --method latency --arg 0")
+        shell(f"content call --uri {provider} --method trim")
+        for package in disabled:
+            shell(f"pm enable {package}")
 
 
 def timed_launch(name, wait):
@@ -626,6 +656,7 @@ def benchmark(label, apk):
             test_profiler(out)
         test_hold(out)
         measure_boots(out)
+        measure_remote_posters(out)
     finally:
         (out / "last.png").write_bytes(adb("exec-out", "screencap", "-p"))
         with (out / "crashes.txt").open("a") as crashes:

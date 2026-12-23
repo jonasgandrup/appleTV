@@ -44,6 +44,23 @@ internal suspend fun <T : Any> programRow(
     return result
 }
 
+/**
+ * Loads the [visible] start of a new row and shows it before starting on the rest, which is off the edge
+ * of the screen. Otherwise one slow poster nobody can see yet holds back the whole row. [show] says
+ * whether the row still wants them; null when it doesn't.
+ */
+internal suspend fun <P, T : Any> visibleFirst(
+    programs: List<P>,
+    visible: Int,
+    show: (List<T>) -> Boolean,
+    load: suspend (List<P>) -> List<T?>,
+): List<T?>? {
+    if (programs.size <= visible) return load(programs)
+    val first = load(programs.take(visible))
+    if (!show(first.filterNotNull())) return null
+    return first + load(programs.drop(visible))
+}
+
 /** Episodes can share the same series artwork. Decode and upload each
  * distinct set of candidates once, then restore the provider's order. */
 internal suspend fun <K, T> loadDistinctArtwork(keys: List<K>, load: suspend (List<K>) -> List<T>): List<T> {

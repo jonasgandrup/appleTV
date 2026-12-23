@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
@@ -22,26 +23,30 @@ import android.view.KeyEvent;
 public final class SeedActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        seed(this, 1, 6);
+        finish();
+    }
+
+    static void seed(Context context, int from, int to) {
         long now = System.currentTimeMillis();
-        for (int i = 1; i <= 6; i++) {
+        for (int i = from; i <= to; i++) {
             ContentValues row = new ContentValues();
             row.put(WatchNextPrograms.COLUMN_TYPE, WatchNextPrograms.TYPE_MOVIE);
             row.put(WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE);
             row.put(WatchNextPrograms.COLUMN_SEARCHABLE, 1);
             row.put(WatchNextPrograms.COLUMN_TITLE, "Atrium sample " + i);
             row.put(WatchNextPrograms.COLUMN_INTENT_URI,
-                    new Intent(this, Activity.class).toUri(Intent.URI_INTENT_SCHEME));
+                    new Intent(context, Activity.class).toUri(Intent.URI_INTENT_SCHEME));
             row.put(WatchNextPrograms.COLUMN_POSTER_ART_URI,
-                    "content://" + getPackageName() + ".posters/" + i);
+                    "content://" + context.getPackageName() + ".posters/" + i);
             row.put(WatchNextPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, WatchNextPrograms.ASPECT_RATIO_16_9);
             row.put(WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS, now - 1000L * i);
             row.put(WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, i * 300000);
             row.put(WatchNextPrograms.COLUMN_DURATION_MILLIS, 3600000);
-            Uri inserted = getContentResolver().insert(WatchNextPrograms.CONTENT_URI, row);
-            getSharedPreferences("programs", 0).edit().putString("row" + i, inserted.toString()).apply();
+            Uri inserted = context.getContentResolver().insert(WatchNextPrograms.CONTENT_URI, row);
+            context.getSharedPreferences("programs", 0).edit().putString("row" + i, inserted.toString()).apply();
             Log.i("AtriumFixture", "Inserted " + inserted);
         }
-        finish();
     }
 
     /** A single held D-pad button, including repeat counts, instead of a
@@ -90,6 +95,7 @@ public final class SeedActivity extends Activity {
         @Override public AssetFileDescriptor openAssetFile(Uri uri, String mode) {
             if ("app.lumen.launcher".equals(getCallingPackage())) {
                 Log.i("AtriumFixture", "Poster read " + uri.getLastPathSegment());
+                SystemClock.sleep(getContext().getSharedPreferences("programs", 0).getLong("latency", 0));
             }
             return getContext().getResources().openRawResourceFd(
                 getContext().getResources().getIdentifier("poster", "raw", getContext().getPackageName()));
@@ -97,9 +103,26 @@ public final class SeedActivity extends Activity {
 
         @Override public Bundle call(String method, String arg, Bundle extras) {
             int caller = Binder.getCallingUid();
-            if ((caller != 2000 && caller != 0) || !"progress".equals(method)) throw new SecurityException();
+            if (caller != 2000 && caller != 0) throw new SecurityException();
             long token = Binder.clearCallingIdentity();
             try {
+                if ("latency".equals(method)) {
+                    // Every poster takes this long to arrive, as from a server.
+                    getContext().getSharedPreferences("programs", 0).edit().putLong("latency", Long.parseLong(arg)).commit();
+                    return Bundle.EMPTY;
+                }
+                if ("fill".equals(method)) {
+                    seed(getContext(), 7, 12);
+                    return Bundle.EMPTY;
+                }
+                if ("trim".equals(method)) {
+                    for (int i = 7; i <= 12; i++) {
+                        String row = getContext().getSharedPreferences("programs", 0).getString("row" + i, null);
+                        if (row != null) getContext().getContentResolver().delete(Uri.parse(row), null, null);
+                    }
+                    return Bundle.EMPTY;
+                }
+                if (!"progress".equals(method)) throw new SecurityException();
                 int changed = 0;
                 for (int i = 1; i <= 6; i++) {
                     Uri uri = Uri.parse(getContext().getSharedPreferences("programs", 0).getString("row" + i, ""));

@@ -181,6 +181,11 @@ internal fun rememberShelfArt(
                 if (art.value != null) ui.awaitIdleForRefresh()
                 // Taken before reading, so a change that lands during the read is read again.
                 val readAt = viewModel.programChanges.value
+                if (art.value == null) {
+                    // The tiles that fit on the screen first, then the rest of the row.
+                    viewModel.prefetchShelf(app)
+                    art.value = viewModel.cachedShelfArt(app)
+                }
                 art.value = viewModel.shelfArt(app)
                 val readable = viewModel.canReadPrograms()
                 readWhenTold(
