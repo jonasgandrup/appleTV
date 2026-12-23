@@ -7,14 +7,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import app.lumen.core.apps.AppCategory
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.AppLauncher
 import app.lumen.core.apps.ShelfArt
 import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.apps.UpNextItem
-import app.lumen.core.designsystem.LumenDimens
-import app.lumen.core.settings.AppFolder
 import app.lumen.core.settings.SettingsRepository
 import app.lumen.core.settings.WallpaperLibrary
 import kotlinx.coroutines.Dispatchers
@@ -79,50 +76,15 @@ class HomeViewModel(
     /** Which tile had focus when the home screen was last left, so coming back lands there. */
     var lastFocusKey: String? = null
 
-    /**
-     * Moves [app] where tvOS's "Move to" menu says. The top row has a fixed size: when full, its last
-     * app makes way. A folder emptied by this goes away. Returns the id of a folder made for it.
-     */
+    /** Moves [app] where tvOS's "Move to" menu says. Returns the id of a folder made for it. */
     internal fun moveApp(app: AppInfo, target: MoveTarget): String? {
-        val current = state.value
-        val pkg = app.packageName
-        val place = current.grid.indexOfFirst { it.key == pkg }
-        var favorites = current.favorites.map { it.packageName } - pkg
-        var grid = current.grid.map { it.key } - pkg
-        var folders = current.settings.folders.map { it.copy(apps = it.apps - pkg) }
-        var created: String? = null
-        when (target) {
-            MoveTarget.TopRow -> {
-                if (favorites.size >= LumenDimens.TilesPerRow) {
-                    grid = listOf(favorites.last()) + grid
-                    favorites = favorites.dropLast(1)
-                }
-                favorites = favorites + pkg
-            }
-            MoveTarget.HomeScreen -> grid = grid + pkg
-            MoveTarget.NewFolder -> {
-                val id = System.currentTimeMillis().toString(36)
-                created = id
-                folders = folders + AppFolder(id, app.category.takeIf { it != AppCategory.Other }?.displayName ?: "New Folder", listOf(pkg))
-                grid = grid.toMutableList().apply { add(if (place in 0..size) place else size, folderKey(id)) }
-            }
-            is MoveTarget.Folder -> folders = folders.map { if (it.id == target.id) it.copy(apps = it.apps + pkg) else it }
-        }
-        val emptied = folders.filter { it.apps.isEmpty() }.map { folderKey(it.id) }.toSet()
-        viewModelScope.launch {
-            settings.saveHome(favorites, grid - emptied, folders.filter { it.apps.isNotEmpty() })
-        }
-        return created
+        val newFolder = System.currentTimeMillis().toString(36)
+        val installed = state.value.allApps
+        viewModelScope.launch { settings.updateHome { saved -> arrangeHome(installed, saved).moving(app, target, newFolder) } }
+        return newFolder.takeIf { target == MoveTarget.NewFolder }
     }
 
-    fun renameFolder(id: String, name: String) = viewModelScope.launch {
-        val current = state.value
-        settings.saveHome(
-            current.favorites.map { it.packageName },
-            current.grid.map { it.key },
-            current.settings.folders.map { if (it.id == id) it.copy(name = name) else it },
-        )
-    }
+    fun renameFolder(id: String, name: String) = viewModelScope.launch { settings.renameFolder(id, name) }
 
     fun saveArrangement(favorites: List<HomeItem>, grid: List<HomeItem>) = viewModelScope.launch {
         settings.saveArrangement(favorites.map { it.key }, grid.map { it.key })

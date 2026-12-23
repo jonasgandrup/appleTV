@@ -11,6 +11,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // Only android.util.Log is called, whose stub otherwise throws.
+    testOptions.unitTests.isReturnDefaultValues = true
 }
 
 kotlin {
@@ -18,6 +20,9 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.json) // Android's own is only a stub in local tests.
+    testImplementation(libs.kotlinx.coroutines.test)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)

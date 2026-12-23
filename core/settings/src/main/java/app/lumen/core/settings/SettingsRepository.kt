@@ -1,8 +1,11 @@
 package app.lumen.core.settings
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -11,69 +14,102 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.lumen.core.settings.Wallpaper.Companion.encode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 
+/**
+ * A file damaged by a power cut or a failing disk can't be read again. This is the home screen: starting
+ * over with the defaults beats failing on every start until someone uninstalls it over ADB.
+ */
+internal val startOver = ReplaceFileCorruptionHandler { e ->
+    Log.e(TAG, "The settings file is damaged; starting over", e)
+    emptyPreferences()
+}
+
+private const val TAG = "Settings"
+
 // Top-level delegate: one DataStore per process, shared by the activity and the accessibility service.
-private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(name = "launcher_settings")
+private val Context.launcherDataStore: DataStore<Preferences> by
+    preferencesDataStore(name = "launcher_settings", corruptionHandler = startOver)
 
-class SettingsRepository(context: Context) {
+class SettingsRepository internal constructor(private val store: DataStore<Preferences>) {
 
-    private val store = context.applicationContext.launcherDataStore
+    constructor(context: Context) : this(context.applicationContext.launcherDataStore)
 
+    /** Settings in a [file] of their own, for tests. It must end in .preferences_pb. */
+    constructor(file: File, scope: CoroutineScope) : this(PreferenceDataStoreFactory.create(startOver, scope = scope) { file })
+
+    /** A disk that can't be read right now gives the defaults, then the saved settings once it can. */
     val settings: Flow<LauncherSettings> = store.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .retryWhen { e, attempt ->
+            if (e !is IOException) return@retryWhen false
+            Log.w(TAG, "Cannot read the settings", e)
+            if (attempt == 0L) emit(emptyPreferences())
+            delay(RETRY_MS shl attempt.coerceAtMost(MAX_BACKOFF).toInt())
+            true
+        }
         .map { it.toSettings() }
         .distinctUntilChanged()
 
-    suspend fun initializeFavorites(packages: List<String>) {
-        store.edit {
-            it[Keys.Favorites] = packages.encodeList()
-            it[Keys.FavoritesInitialized] = true
-        }
-    }
-
-    suspend fun toggleFavorite(packageName: String) = editFavorites { list ->
-        if (packageName in list) list - packageName else list + packageName
+    /** Leaves an existing arrangement alone. False when nothing could be saved. */
+    suspend fun initializeFavorites(packages: List<String>): Boolean = edit {
+        if (it[Keys.FavoritesInitialized] == true) return@edit
+        it[Keys.Favorites] = packages.encodeList()
+        it[Keys.FavoritesInitialized] = true
     }
 
     /** Saves a whole home screen arrangement at once, as tvOS does when an app is dropped in Edit Home Screen. */
     suspend fun saveArrangement(favorites: List<String>, grid: List<String>) {
-        store.edit {
+        edit {
             it[Keys.Favorites] = favorites.encodeList()
             it[Keys.FavoritesInitialized] = true
             it[Keys.GridOrder] = grid.encodeList()
         }
     }
 
-    /** Saves the arrangement together with its folders, as moving an app in or out of one changes both. */
-    suspend fun saveHome(favorites: List<String>, grid: List<String>, folders: List<AppFolder>) {
-        store.edit {
-            it[Keys.Favorites] = favorites.encodeList()
+    /**
+     * Changes the arrangement together with its folders, as moving an app in or out of one changes both.
+     * [change] gets what's saved by then, including every change asked for before this one. What's on
+     * screen can still be behind that, and saving it back would undo them.
+     */
+    suspend fun updateHome(change: (LauncherSettings) -> HomeLayout) {
+        edit {
+            val home = change(it.toSettings())
+            it[Keys.Favorites] = home.favorites.encodeList()
             it[Keys.FavoritesInitialized] = true
-            it[Keys.GridOrder] = grid.encodeList()
-            it[Keys.Folders] = folders.encodeFolders()
+            it[Keys.GridOrder] = home.grid.encodeList()
+            it[Keys.Folders] = home.folders.encodeFolders()
+        }
+    }
+
+    suspend fun renameFolder(id: String, name: String) {
+        edit { prefs ->
+            val folders = prefs[Keys.Folders].decodeFolders()
+            prefs[Keys.Folders] = folders.map { if (it.id == id) it.copy(name = name) else it }.encodeFolders()
         }
     }
 
     suspend fun setHidden(packageName: String, hidden: Boolean) {
-        store.edit {
+        edit {
             val current = it[Keys.Hidden].orEmpty()
             it[Keys.Hidden] = if (hidden) current + packageName else current - packageName
         }
     }
 
     suspend fun setRemovedPrograms(programs: Map<String, String>) {
-        store.edit { it[Keys.RemovedPrograms] = programs.encodeRemoved() }
+        edit { it[Keys.RemovedPrograms] = programs.encodeRemoved() }
     }
 
     suspend fun recordLaunch(packageName: String) {
-        store.edit {
+        edit {
             val recents = it[Keys.Recents].decodeList()
             it[Keys.Recents] = (listOf(packageName) + (recents - packageName)).take(MAX_RECENTS).encodeList()
         }
@@ -89,14 +125,16 @@ class SettingsRepository(context: Context) {
     suspend fun setProfileName(name: String) = set(Keys.ProfileName, name)
 
     private suspend fun <T> set(key: Preferences.Key<T>, value: T) {
-        store.edit { it[key] = value }
+        edit { it[key] = value }
     }
 
-    private suspend fun editFavorites(transform: (List<String>) -> List<String>) {
-        store.edit { prefs: MutablePreferences ->
-            prefs[Keys.Favorites] = transform(prefs[Keys.Favorites].decodeList()).encodeList()
-            prefs[Keys.FavoritesInitialized] = true
-        }
+    /** A full or failing disk loses this one change, not the home screen. */
+    private suspend fun edit(change: (MutablePreferences) -> Unit): Boolean = try {
+        store.edit { change(it) }
+        true
+    } catch (e: IOException) {
+        Log.e(TAG, "Cannot save the settings", e)
+        false
     }
 
     private fun Preferences.toSettings(): LauncherSettings {
@@ -141,6 +179,9 @@ class SettingsRepository(context: Context) {
     private companion object {
         const val MAX_RECENTS = 10
         const val MAX_REMOVED_PROGRAMS = 200
+        const val RETRY_MS = 1_000L
+        /** Doublings of [RETRY_MS]: about a minute between tries at most. */
+        const val MAX_BACKOFF = 6L
 
         // Package names never contain newlines, so a newline-joined string keeps order cheaply.
         fun String?.decodeList(): List<String> = this?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
@@ -154,7 +195,7 @@ class SettingsRepository(context: Context) {
         fun String?.decodeRemoved(): Map<String, String> {
             if (this == null) return emptyMap()
             val json = runCatching { JSONObject(this) }.getOrNull() ?: return emptyMap()
-            return buildMap { json.keys().forEach { key -> put(key, json.getString(key)) } }
+            return buildMap { json.keys().forEach { key -> put(key, json.optString(key)) } }
         }
 
         // JSON, since a folder's name can hold any character.
@@ -172,10 +213,13 @@ class SettingsRepository(context: Context) {
         fun String?.decodeFolders(): List<AppFolder> {
             if (this == null) return emptyList()
             val array = runCatching { JSONArray(this) }.getOrNull() ?: return emptyList()
-            return List(array.length()) { i ->
-                val folder = array.getJSONObject(i)
-                val apps = folder.getJSONArray("apps")
-                AppFolder(folder.getString("id"), folder.getString("name"), List(apps.length()) { apps.getString(it) })
+            // One that can't be read is left out. Its apps go back to the grid.
+            return (0 until array.length()).mapNotNull { i ->
+                runCatching {
+                    val folder = array.getJSONObject(i)
+                    val apps = folder.getJSONArray("apps")
+                    AppFolder(folder.getString("id"), folder.getString("name"), List(apps.length()) { apps.getString(it) })
+                }.getOrNull()
             }
         }
     }

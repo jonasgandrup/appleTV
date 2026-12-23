@@ -1,10 +1,12 @@
 package app.lumen.feature.home
 
+import app.lumen.core.apps.AppCategory
 import app.lumen.core.apps.AppInfo
 import app.lumen.core.apps.AppRepository
 import app.lumen.core.apps.TopShelfRepository
 import app.lumen.core.designsystem.LumenDimens
 import app.lumen.core.settings.AppFolder
+import app.lumen.core.settings.HomeLayout
 import app.lumen.core.settings.LauncherSettings
 import app.lumen.core.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
@@ -64,8 +66,10 @@ fun homeCatalog(
     return combine(apps.apps.filterNotNull(), preferences) { installed, prefs ->
         if (!prefs.favoritesInitialized) {
             val packages = installed.filter { it.isTvApp }.map { it.packageName }
-            settings.initializeFavorites(initialFavorites(packages))
-            return@combine HomeUiState()
+            val favorites = initialFavorites(packages)
+            if (settings.initializeFavorites(favorites)) return@combine HomeUiState()
+            // Nothing was saved, so nothing will come back. Show the apps anyway.
+            return@combine arrangeHome(installed, prefs.copy(favorites = favorites))
         }
         // After the initial restore the in-memory removal list leads the saved value.
         if (!restored) {
@@ -76,7 +80,7 @@ fun homeCatalog(
     }.stateIn(scope, SharingStarted.Eagerly, HomeUiState())
 }
 
-private fun arrangeHome(list: List<AppInfo>, prefs: LauncherSettings): HomeUiState {
+internal fun arrangeHome(list: List<AppInfo>, prefs: LauncherSettings): HomeUiState {
     val visible = list.filter {
         (it.isTvApp || prefs.showPhoneApps) && it.packageName !in prefs.hidden && it.packageName != ANDROID_SETTINGS_PACKAGE
     }
@@ -96,6 +100,37 @@ private fun arrangeHome(list: List<AppInfo>, prefs: LauncherSettings): HomeUiSta
         grid = items.inSavedOrder(prefs.gridOrder) { it.key },
         settings = prefs,
     )
+}
+
+/**
+ * Where everything goes once [app] has moved where tvOS's "Move to" menu says. The top row has a fixed
+ * size: when full, its last app makes way. A folder emptied by this goes away. [newFolder] is the id to
+ * give one made for it.
+ */
+internal fun HomeUiState.moving(app: AppInfo, target: MoveTarget, newFolder: String): HomeLayout {
+    val pkg = app.packageName
+    val place = grid.indexOfFirst { it.key == pkg }
+    var favorites = favorites.map { it.packageName } - pkg
+    var grid = grid.map { it.key } - pkg
+    var folders = settings.folders.map { it.copy(apps = it.apps - pkg) }
+    when (target) {
+        MoveTarget.TopRow -> {
+            if (favorites.size >= LumenDimens.TilesPerRow) {
+                grid = listOf(favorites.last()) + grid
+                favorites = favorites.dropLast(1)
+            }
+            favorites = favorites + pkg
+        }
+        MoveTarget.HomeScreen -> grid = grid + pkg
+        MoveTarget.NewFolder -> {
+            val name = app.category.takeIf { it != AppCategory.Other }?.displayName ?: "New Folder"
+            folders = folders + AppFolder(newFolder, name, listOf(pkg))
+            grid = grid.toMutableList().apply { add(if (place in 0..size) place else size, folderKey(newFolder)) }
+        }
+        is MoveTarget.Folder -> folders = folders.map { if (it.id == target.id) it.copy(apps = it.apps + pkg) else it }
+    }
+    val emptied = folders.filter { it.apps.isEmpty() }.map { folderKey(it.id) }.toSet()
+    return HomeLayout(favorites, grid - emptied, folders.filter { it.apps.isNotEmpty() })
 }
 
 internal fun initialFavorites(tvPackages: List<String>): List<String> {

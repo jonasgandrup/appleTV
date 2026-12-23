@@ -4,9 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 
 /**
  * Custom wallpapers live in the app's external files dir, which needs no storage permission
@@ -36,19 +39,43 @@ class WallpaperLibrary(context: Context) {
 
     /** Copies an image picked with the system document picker into the library. */
     suspend fun import(uri: Uri): File? = withContext(Dispatchers.IO) {
-        runCatching {
-            val target = File(directory, "imported-${System.currentTimeMillis()}.jpg")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { input.copyTo(it) }
-                target
-            }
-        }.getOrNull()
+        val target = File(directory, "imported-${System.currentTimeMillis()}.jpg")
+        runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+            ?.let { saveWhole(it, target, ::isPicture) }
     }
 
     companion object {
         private val EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
         private const val PROFILE_PICTURE = "profile.jpg"
         private const val PROFILE_PICTURE_WIDTH = 160
+
+        /**
+         * Copies [input] to [target] under another name first, and only gives it its own once it's all there
+         * and [valid]. A copy cut short, by a full disk or a lost connection, leaves nothing in the library.
+         * Closes [input]. Null when it failed.
+         */
+        internal fun saveWhole(input: InputStream, target: File, valid: (File) -> Boolean): File? {
+            val copy = File(target.path + PARTIAL)
+            return try {
+                // One the app was closed in the middle of.
+                target.absoluteFile.parentFile?.listFiles { f -> f.name.endsWith(PARTIAL) }?.forEach { it.delete() }
+                input.use { from -> copy.outputStream().use { from.copyTo(it) } }
+                target.takeIf { valid(copy) && copy.renameTo(it) }
+            } catch (e: IOException) {
+                Log.w("Wallpaper", "Cannot import a picture", e)
+                null
+            } finally {
+                copy.delete()
+            }
+        }
+
+        private const val PARTIAL = ".partial"
+
+        private fun isPicture(file: File): Boolean {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            return bounds.outWidth > 0
+        }
 
         /** Decodes [path] subsampled so its width is no larger than needed for [maxWidth]. Blocking. */
         fun decode(path: String, maxWidth: Int): Bitmap? = runCatching {

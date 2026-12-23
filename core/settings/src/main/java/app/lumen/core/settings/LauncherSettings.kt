@@ -3,6 +3,9 @@ package app.lumen.core.settings
 /** A folder of apps on the home screen, as on tvOS. [apps] are package names, in order. */
 data class AppFolder(val id: String, val name: String, val apps: List<String>)
 
+/** Where everything on the home screen goes. [grid] holds package names and folder keys. */
+data class HomeLayout(val favorites: List<String>, val grid: List<String>, val folders: List<AppFolder>)
+
 data class LauncherSettings(
     /** Ordered package names pinned to the Top Shelf. */
     val favorites: List<String> = emptyList(),
